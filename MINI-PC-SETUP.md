@@ -1,6 +1,6 @@
 # Mini PC Setup Runbook
 
-A runbook for the mini PC (the "mediabox") that the Pi coding agent can follow.
+A runbook for the mini PC (the "streamnico") that the Pi coding agent can follow.
 It covers two things:
 
 1. **Pi coding agent** — why it keeps asking for login, and how to fix it.
@@ -114,20 +114,20 @@ Apply with `sudo netplan apply`. Adjust the interface name (`ip link` to confirm
 
 ### 2.3 Hostname & friendly names
 
-The stack advertises Jellyfin as `http://mediabox`. The mini PC hostname should be
-`mediabox` (set during install, or `sudo hostnamectl set-hostname mediabox`).
+The stack advertises Jellyfin as `http://streamnico`. The mini PC hostname should be
+`streamnico` (set during install, or `sudo hostnamectl set-hostname streamnico`).
 
-On your laptop, either use the raw IP or add mDNS (`mediabox.local`) / a hosts entry:
+On your laptop, either use the raw IP or add mDNS (`streamnico.local`) / a hosts entry:
 
 ```bash
 # macOS / Linux laptop
-ssh user@mediabox.local
+ssh user@streamnico.local
 ```
 
 If `.local` does not resolve, add to your laptop's `/etc/hosts`:
 
 ```
-192.168.1.50  mediabox
+192.168.1.50  streamnico
 ```
 
 ### 2.4 Service URLs on the LAN
@@ -136,12 +136,12 @@ Once the Docker stack is up, reach each UI at:
 
 | Service    | URL                    | Notes |
 |------------|------------------------|-------|
-| Jellyfin   | http://mediabox:8096   | Media playback |
-| Overseerr  | http://mediabox:5055   | Request movies/series |
-| Sonarr     | http://mediabox:8989   | TV |
-| Radarr     | http://mediabox:7878   | Movies |
-| Prowlarr   | http://mediabox:9696   | Indexers |
-| qBittorrent | http://mediabox:8081  | WebUI (routed through Gluetun/VPN) |
+| Jellyfin   | http://streamnico:8096   | Media playback |
+| Overseerr  | http://streamnico:5055   | Request movies/series |
+| Sonarr     | http://streamnico:8989   | TV |
+| Radarr     | http://streamnico:7878   | Movies |
+| Prowlarr   | http://streamnico:9696   | Indexers |
+| qBittorrent | http://streamnico:8081  | WebUI (routed through Gluetun/VPN) |
 
 ### 2.5 Firewall (only if UFW is enabled)
 
@@ -173,7 +173,7 @@ docker exec tailscale tailscale status
 
 Then from any device on your Tailscale network:
 
-- Jellyfin: `http://mediabox:8096` (Tailscale MagicDNS) or the box's `100.x.y.z` address.
+- Jellyfin: `http://streamnico:8096` (Tailscale MagicDNS) or the box's `100.x.y.z` address.
 - SSH: `ssh <user>@<tailscale-ip>`.
 
 Only the services you want on the VPN/remote path need to be reachable through Tailscale;

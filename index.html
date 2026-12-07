@@ -2341,7 +2341,7 @@ docker compose version<span class="cmt">
       <h3 style="font-size:1rem;margin-bottom:10px">4.2 · Tailscale auth key</h3>
       <ol class="steps">
         <li><strong>Open the keys page</strong><p><a href="https://login.tailscale.com/admin/settings/keys" style="color:var(--accent)">login.tailscale.com/admin/settings/keys</a> → <strong>Generate auth key</strong>.</p></li>
-        <li><strong>Configure the key</strong><p>Description <code style="font-family:var(--mono)">mediabox</code> · Reusable ✅ <strong>Yes</strong> · Ephemeral ❌ <strong>No</strong> · Expiry: long (e.g. 90 days) or never.</p></li>
+        <li><strong>Configure the key</strong><p>Description <code style="font-family:var(--mono)">streamnico</code> · Reusable ✅ <strong>Yes</strong> · Ephemeral ❌ <strong>No</strong> · Expiry: long (e.g. 90 days) or never.</p></li>
         <li><strong>Copy the key</strong><p>It starts with <code style="font-family:var(--mono)">tskey-auth-...</code> — paste it into <code style="font-family:var(--mono)">.env</code>.</p></li>
       </ol>
     </div>
@@ -2357,17 +2357,17 @@ docker compose version<span class="cmt">
 
     <div class="cmd">
       <div class="cmd-title"><span class="n">09</span> Create project directory
-        <button class="copy-btn" data-copy="mkdir -p ~/mediabox && cd ~/mediabox">Copy</button>
+        <button class="copy-btn" data-copy="mkdir -p ~/streamnico && cd ~/streamnico">Copy</button>
       </div>
-      <pre>mkdir -p ~/mediabox && cd ~/mediabox</pre>
+      <pre>mkdir -p ~/streamnico && cd ~/streamnico</pre>
     </div>
 
     <div class="file-block">
       <div class="fb-head">
-        <span class="fb-name"><svg viewBox="0 0 16 16" fill="none"><path d="M3 2h7l3 3v9H3z" stroke="currentColor" stroke-width="1.3"/><path d="M10 2v3h3" stroke="currentColor" stroke-width="1.3"/></svg>~/mediabox/docker-compose.yml</span>
+        <span class="fb-name"><svg viewBox="0 0 16 16" fill="none"><path d="M3 2h7l3 3v9H3z" stroke="currentColor" stroke-width="1.3"/><path d="M10 2v3h3" stroke="currentColor" stroke-width="1.3"/></svg>~/streamnico/docker-compose.yml</span>
         <button class="copy-btn" data-copy-file="compose">Copy</button>
       </div>
-      <pre id="composeYaml">name: mediabox
+      <pre id="composeYaml">name: streamnico
 
 services:
   gluetun:
@@ -2421,7 +2421,7 @@ services:
       PUID: 1000
       PGID: 1000
       TZ: Europe/Amsterdam
-      JELLYFIN_PublishedServerUrl: http://mediabox
+      JELLYFIN_PublishedServerUrl: http://streamnico
     volumes:
       - ./jellyfin:/config
       - /mnt/media:/data
@@ -2484,7 +2484,7 @@ services:
   tailscale:
     image: tailscale/tailscale:latest
     container_name: tailscale
-    hostname: mediabox
+    hostname: streamnico
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY}
       TS_STATE_DIR: /var/lib/tailscale
@@ -2500,7 +2500,7 @@ services:
 
     <div class="file-block">
       <div class="fb-head">
-        <span class="fb-name"><svg viewBox="0 0 16 16" fill="none"><path d="M3 2h7l3 3v9H3z" stroke="currentColor" stroke-width="1.3"/><path d="M10 2v3h3" stroke="currentColor" stroke-width="1.3"/></svg>~/mediabox/.env</span>
+        <span class="fb-name"><svg viewBox="0 0 16 16" fill="none"><path d="M3 2h7l3 3v9H3z" stroke="currentColor" stroke-width="1.3"/><path d="M10 2v3h3" stroke="currentColor" stroke-width="1.3"/></svg>~/streamnico/.env</span>
         <button class="copy-btn" data-copy="WIREGUARD_PRIVATE_KEY=paste_your_key_here
 TS_AUTHKEY=paste_your_key_here">Copy</button>
       </div>
@@ -2679,7 +2679,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
       <div class="tv"><div class="plat">Fire TV</div><div class="store">Jellyfin · Amazon Appstore</div></div>
     </div>
 
-    <div class="note ok" style="margin-top:14px"><span class="ico">📺</span><div><strong>Point the app at your server:</strong> <code>http://&lt;mini-pc-IP&gt;:8096</code> — or <code>http://mediabox:8096</code> if you use local DNS or Tailscale. Open the app, play something, and verify it streams.</div></div>
+    <div class="note ok" style="margin-top:14px"><span class="ico">📺</span><div><strong>Point the app at your server:</strong> <code>http://&lt;mini-pc-IP&gt;:8096</code> — or <code>http://streamnico:8096</code> if you use local DNS or Tailscale. Open the app, play something, and verify it streams.</div></div>
   </section>
 
   <!-- PHASE 9 -->
@@ -2692,9 +2692,9 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
     <div class="card">
       <ul class="checklist">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="t1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Install Tailscale on your phone/laptop</strong>Log in with the same account</span></label></li>
-        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="t2" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Verify remote streaming works</strong>Watch <code style="font-family:var(--mono)">http://mediabox:8096</code> from outside your home network</span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="t2" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Verify remote streaming works</strong>Watch <code style="font-family:var(--mono)">http://streamnico:8096</code> from outside your home network</span></label></li>
       </ul>
-      <p style="color:var(--text-dim);font-size:.85rem;margin-top:6px">Once connected: <strong>Watch</strong> <code style="font-family:var(--mono)">http://mediabox:8096</code> · <strong>Request</strong> <code style="font-family:var(--mono)">http://mediabox:5055</code> · <strong>Manage</strong> <code style="font-family:var(--mono)">http://mediabox:8989</code>. Hardware transcoding handles format conversion for mobile playback.</p>
+      <p style="color:var(--text-dim);font-size:.85rem;margin-top:6px">Once connected: <strong>Watch</strong> <code style="font-family:var(--mono)">http://streamnico:8096</code> · <strong>Request</strong> <code style="font-family:var(--mono)">http://streamnico:5055</code> · <strong>Manage</strong> <code style="font-family:var(--mono)">http://streamnico:8989</code>. Hardware transcoding handles format conversion for mobile playback.</p>
     </div>
   </section>
 
@@ -2708,7 +2708,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
 
     <div class="card">
       <p style="color:var(--text-dim);font-size:.88rem"><strong style="color:var(--text)">New episodes:</strong> Sonarr monitors your series and grabs new episodes as they air — they show up in Jellyfin's "Recently Added" within minutes of completion.</p>
-      <p style="color:var(--text-dim);font-size:.88rem;margin-top:8px"><strong style="color:var(--text)">Requests:</strong> open Overseerr on your phone (<code style="font-family:var(--mono)">http://mediabox:5055</code> or via Tailscale), search, click <strong>Request</strong> — it flows through the whole pipeline automatically.</p>
+      <p style="color:var(--text-dim);font-size:.88rem;margin-top:8px"><strong style="color:var(--text)">Requests:</strong> open Overseerr on your phone (<code style="font-family:var(--mono)">http://streamnico:5055</code> or via Tailscale), search, click <strong>Request</strong> — it flows through the whole pipeline automatically.</p>
     </div>
 
     <div class="card" style="padding:0;overflow:hidden">
@@ -2720,7 +2720,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
             <tr><td>Update containers</td><td>Monthly</td><td>docker compose pull &amp;&amp; up -d</td></tr>
             <tr><td>Check Gluetun forwarded port</td><td>After Gluetun restart</td><td>docker logs gluetun | grep port</td></tr>
             <tr><td>Update qBittorrent listening port</td><td>After Gluetun restart</td><td>paste new port in Connection settings</td></tr>
-            <tr><td>Backup <code style="font-family:var(--mono)">.env</code> + configs</td><td>Monthly</td><td>copy ~/mediabox</td></tr>
+            <tr><td>Backup <code style="font-family:var(--mono)">.env</code> + configs</td><td>Monthly</td><td>copy ~/streamnico</td></tr>
           </tbody>
         </table>
       </div>
