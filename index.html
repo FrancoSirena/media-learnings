@@ -1464,7 +1464,7 @@
       <div class="hw-card" data-project="netflix">
         <div class="hw-head">
           <span class="hw-ico">🎬</span>
-          <div><h3>Mini PC — Home Netflix</h3><p>Runs the full Docker media stack: Jellyfin, Sonarr, Radarr, Prowlarr, Overseerr, qBittorrent, Gluetun, Tailscale — with hardware transcoding for remote streaming.</p></div>
+          <div><h3>Mini PC — Home Netflix</h3><p>Runs the full Docker media stack: Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, qBittorrent, Gluetun, Tailscale — with hardware transcoding for remote streaming.</p></div>
         </div>
         <div class="spec-grid">
           <div class="spec">
@@ -2353,7 +2353,7 @@ docker compose version<span class="cmt">
       <span class="phase">Phase 5</span>
       <h2>Deploy the Docker Stack</h2>
     </div>
-    <p class="lead">Eight containers: Gluetun, qBittorrent, Jellyfin, Sonarr, Radarr, Prowlarr, Overseerr, and Tailscale.</p>
+    <p class="lead">Eight containers: Gluetun, qBittorrent, Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, and Tailscale.</p>
 
     <div class="cmd">
       <div class="cmd-title"><span class="n">09</span> Create project directory
@@ -2468,9 +2468,9 @@ services:
       - ./prowlarr:/config
     restart: unless-stopped
 
-  overseerr:
-    image: lscr.io/linuxserver/overseerr:latest
-    container_name: overseerr
+  seerr:
+    image: seerr/seerr:latest
+    container_name: seerr
     ports:
       - "5055:5055"
     environment:
@@ -2478,7 +2478,7 @@ services:
       PGID: 1000
       TZ: Europe/Amsterdam
     volumes:
-      - ./overseerr:/config
+      - ./seerr:/config
     restart: unless-stopped
 
   tailscale:
@@ -2599,7 +2599,7 @@ getent group render<span class="cmt">
     </div>
 
     <div class="card">
-      <h3 style="font-size:1rem;margin-bottom:10px">6.6 · Overseerr — <span style="font-family:var(--mono);color:var(--accent);font-size:.85rem">:5055</span></h3>
+      <h3 style="font-size:1rem;margin-bottom:10px">6.6 · Seerr — <span style="font-family:var(--mono);color:var(--accent);font-size:.85rem">:5055</span></h3>
       <ul class="checklist">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="o1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Sign in with your Jellyfin account</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="o2" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Settings → Services → link Sonarr &amp; Radarr</strong>Add both with their API keys</span></label></li>
@@ -2708,7 +2708,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
 
     <div class="card">
       <p style="color:var(--text-dim);font-size:.88rem"><strong style="color:var(--text)">New episodes:</strong> Sonarr monitors your series and grabs new episodes as they air — they show up in Jellyfin's "Recently Added" within minutes of completion.</p>
-      <p style="color:var(--text-dim);font-size:.88rem;margin-top:8px"><strong style="color:var(--text)">Requests:</strong> open Overseerr on your phone (<code style="font-family:var(--mono)">http://streamnico:5055</code> or via Tailscale), search, click <strong>Request</strong> — it flows through the whole pipeline automatically.</p>
+      <p style="color:var(--text-dim);font-size:.88rem;margin-top:8px"><strong style="color:var(--text)">Requests:</strong> open Seerr on your phone (<code style="font-family:var(--mono)">http://streamnico:5055</code> or via Tailscale), search, click <strong>Request</strong> — it flows through the whole pipeline automatically.</p>
     </div>
 
     <div class="card" style="padding:0;overflow:hidden">
@@ -2825,10 +2825,10 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d8" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Sonarr + Radarr configured, hardlinks enabled</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d9" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Prowlarr indexers added and synced</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d10" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Jellyfin libraries added, QSV transcode enabled</strong></span></label></li>
-        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d11" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Overseerr linked to Sonarr/Radarr</strong></span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d11" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Seerr linked to Sonarr/Radarr</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d12" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Jellyfin app installed on TV, streaming works</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d13" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Tailscale remote access working</strong></span></label></li>
-        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d14" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Test download via Overseerr appears in Jellyfin</strong></span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d14" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Test download via Seerr appears in Jellyfin</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d15" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Kill-switch verified (qBittorrent shows VPN IP)</strong></span></label></li>
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="d16" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Hardlink verified (inode numbers match)</strong></span></label></li>
       </ul>
@@ -2961,7 +2961,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
 </main>
 
 <footer>
-  <p class="oneliner">Two chapters, one machine: buy a GMKtec G2 (N100, 12GB, 512GB) for ~€140 in Shenzhen, pair it with a 4TB WD My Passport, then run this playbook to turn it into a Jellyfin media server with Sonarr, Radarr, Overseerr, a ProtonVPN kill-switch, and wireless TV streaming anywhere via Tailscale. Grab a Redmi Pad SE (~€115, ZOL ¥899) while you're at it: the subscription-free Home Assistant voice kiosk for the kitchen wall.</p>
+  <p class="oneliner">Two chapters, one machine: buy a GMKtec G2 (N100, 12GB, 512GB) for ~€140 in Shenzhen, pair it with a 4TB WD My Passport, then run this playbook to turn it into a Jellyfin media server with Sonarr, Radarr, Seerr, a ProtonVPN kill-switch, and wireless TV streaming anywhere via Tailscale. Grab a Redmi Pad SE (~€115, ZOL ¥899) while you're at it: the subscription-free Home Assistant voice kiosk for the kitchen wall.</p>
   <p>Media Server Playbook · Works offline · State saved locally</p>
 </footer>
 

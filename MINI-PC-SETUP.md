@@ -137,7 +137,7 @@ Once the Docker stack is up, reach each UI at:
 | Service    | URL                    | Notes |
 |------------|------------------------|-------|
 | Jellyfin   | http://streamnico:8096   | Media playback |
-| Overseerr  | http://streamnico:5055   | Request movies/series |
+| Seerr  | http://streamnico:5055   | Request movies/series |
 | Sonarr     | http://streamnico:8989   | TV |
 | Radarr     | http://streamnico:7878   | Movies |
 | Prowlarr   | http://streamnico:9696   | Indexers |
@@ -177,4 +177,4 @@ Then from any device on your Tailscale network:
 - SSH: `ssh <user>@<tailscale-ip>`.
 
 Only the services you want on the VPN/remote path need to be reachable through Tailscale;
-Jellyfin and Overseerr are the normal ones to reach remotely.
+Jellyfin and Seerr are the normal ones to reach remotely.
