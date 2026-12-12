@@ -1464,12 +1464,12 @@
       <div class="hw-card" data-project="netflix">
         <div class="hw-head">
           <span class="hw-ico">🎬</span>
-          <div><h3>Mini PC — Home Netflix</h3><p>Runs the full Docker media stack: Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, qBittorrent, Gluetun, Tailscale — with hardware transcoding for remote streaming.</p></div>
+          <div><h3>Mini PC — Home Netflix</h3><p>Already owned: <strong>GMKtec G3 Plus</strong> (Intel N150). Runs the full Docker media stack — Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, qBittorrent, Gluetun, Tailscale, FlareSolverr, Bazarr — plus the Whisper/Piper voice engine.</p></div>
         </div>
         <div class="spec-grid">
           <div class="spec">
             <div class="label">CPU · <span class="must">MUST</span></div>
-            <div class="value">Intel N100 / N150 <span style="color:var(--text-faint)">or</span> AMD Ryzen 7 5700U</div>
+            <div class="value">Intel N150 <span style="color:var(--text-faint)">(G3 Plus — already owned)</span></div>
           </div>
           <div class="spec">
             <div class="label">Transcoding · <span class="must">MUST</span></div>
@@ -1477,7 +1477,7 @@
           </div>
           <div class="spec">
             <div class="label">RAM · <span class="must">MUST</span></div>
-            <div class="value mono">16GB min (or upgradable SO-DIMM)</div>
+            <div class="value mono">8GB works · 16GB more comfortable (SO-DIMM)</div>
           </div>
           <div class="spec">
             <div class="label">OS Drive · <span class="must">MUST</span></div>
@@ -1505,32 +1505,32 @@
       <div class="hw-card" data-project="voice">
         <div class="hw-head">
           <span class="hw-ico">🗣️</span>
-          <div><h3>Tablet — Home Voice Assistant</h3><p>Wall-mounted Home Assistant dashboard with hands-free voice control. <strong>Kiosk Satellite</strong> is free, fully local, subscription-free — wake word runs on-device.</p></div>
+          <div><h3>Voice PE + Tablet — Home Voice Assistant</h3><p>Home Assistant Voice Preview Edition (ears &amp; mouth) + a wall-mounted tablet (screen). Fully local, subscription-free — Whisper + Piper run on the G3 Plus.</p></div>
         </div>
         <div class="spec-grid">
           <div class="spec">
-            <div class="label">Android · <span class="must">MUST</span></div>
-            <div class="value">Android 8+ (Kiosk Satellite needs 7+)</div>
+            <div class="label">Voice PE · <span class="must">MUST</span></div>
+            <div class="value">Home Assistant Voice Preview Edition (~€59, one-time)</div>
           </div>
           <div class="spec">
-            <div class="label">RAM · <span class="must">MUST</span></div>
-            <div class="value mono">4GB min, 6–8GB preferred</div>
+            <div class="label">Tablet · <span class="must">MUST</span></div>
+            <div class="value">Lenovo Tab M10 (3rd Gen), 10.1", 4GB/64GB</div>
           </div>
           <div class="spec">
-            <div class="label">Microphone · <span class="must">MUST</span></div>
-            <div class="value">Decent mic — wake word runs on-device</div>
+            <div class="label">Microphone · <span class="nice">NOT NEEDED</span></div>
+            <div class="value">The Voice PE does all listening — tablet is display + touch only</div>
           </div>
           <div class="spec">
-            <div class="label">Brand · <span class="must">MUST</span></div>
-            <div class="value">Xiaomi / Lenovo only — no white-label</div>
+            <div class="label">Cloud · <span class="nice">NONE</span></div>
+            <div class="value">No Nabu Casa subscription — all local</div>
           </div>
           <div class="spec">
-            <div class="label">Google Play · <span class="nice">NICE</span></div>
-            <div class="value">Not required — app installs via APK</div>
+            <div class="label">Cover/stand · <span class="must">MUST</span></div>
+            <div class="value">Foldable/origami case for the Tab M10 3rd Gen</div>
           </div>
           <div class="spec">
             <div class="label">Charge limit · <span class="nice">NICE</span></div>
-            <div class="value">80% battery cap (swell protection)</div>
+            <div class="value">85% cap if available (swell protection)</div>
           </div>
         </div>
       </div>
@@ -2353,7 +2353,7 @@ docker compose version<span class="cmt">
       <span class="phase">Phase 5</span>
       <h2>Deploy the Docker Stack</h2>
     </div>
-    <p class="lead">Eight containers: Gluetun, qBittorrent, Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, and Tailscale.</p>
+    <p class="lead">Ten containers: Gluetun, qBittorrent, Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, Tailscale, FlareSolverr, and Bazarr.</p>
 
     <div class="cmd">
       <div class="cmd-title"><span class="n">09</span> Create project directory
@@ -2403,6 +2403,7 @@ services:
       PGID: 1000
       TZ: Europe/Amsterdam
       WEBUI_PORT: 8080
+      WEBUI_PASSWORD: change-me-please
     volumes:
       - ./qbittorrent:/config
       - /mnt/media:/data
@@ -2478,7 +2479,7 @@ services:
       PGID: 1000
       TZ: Europe/Amsterdam
     volumes:
-      - ./seerr:/config
+      - ./seerr:/app/config
     restart: unless-stopped
 
   tailscale:
@@ -2495,6 +2496,29 @@ services:
     cap_add:
       - NET_ADMIN
       - SYS_MODULE
+    restart: unless-stopped
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    environment:
+      LOG_LEVEL: info
+    ports:
+      - "8191:8191"
+    restart: unless-stopped
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    ports:
+      - "6767:6767"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./bazarr:/config
+      - /mnt/media:/data
     restart: unless-stopped</pre>
     </div>
 
@@ -2606,6 +2630,48 @@ getent group render<span class="cmt">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="o3" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Test a request</strong>Search a title → Request → it should reach Radarr/Sonarr and download</span></label></li>
       </ul>
     </div>
+
+    <div class="card">
+      <h3 style="font-size:1rem;margin-bottom:10px">6.7 · Bazarr — subtitles — <span style="font-family:var(--mono);color:var(--accent);font-size:.85rem">:6767</span></h3>
+      <ul class="checklist">
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="b1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Enable languages</strong>Settings → Languages → tick English, Portuguese, Portuguese (Brazil)</span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="b2" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Add OpenSubtitles.com provider</strong>Free account → Settings → Providers → OpenSubtitles.com</span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="b3" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Sonarr/Radarr auto-connect</strong>Already wired via <code style="font-family:var(--mono)">config.yaml</code> — subtitles are fetched as files download</span></label></li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h3 style="font-size:1rem;margin-bottom:10px">6.8 · FlareSolverr — <span style="font-family:var(--mono);color:var(--accent);font-size:.85rem">:8191</span></h3>
+      <p style="color:var(--text-dim);font-size:.88rem">Cloudflare bypass for Prowlarr indexers (1337x, EZTV, etc.).</p>
+      <ul class="checklist">
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="f1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Add it as a Prowlarr indexer proxy</strong>Settings → Indexers → FlareSolverr → <code style="font-family:var(--mono)">http://flaresolverr:8191</code></span></label></li>
+      </ul>
+      <div class="note warn"><span class="ico">⚠️</span><div>Some indexers (1337x) still defeat FlareSolverr — that's fine. The stack works with LimeTorrents, TPB, YTS, Nyaa, and BeTor.</div></div>
+    </div>
+
+    <div class="card">
+      <h3 style="font-size:1rem;margin-bottom:10px">6.9 · Moonbase → Seerr catalog inside Jellyfin</h3>
+      <p style="color:var(--text-dim);font-size:.88rem">Browses the full Seerr catalog (including not-yet-downloaded) and requests, all through Jellyfin — one app on the TV.</p>
+      <ul class="checklist">
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="m1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Install Moonbase plugin</strong>Jellyfin → Dashboard → Plugins → Repositories → add <code style="font-family:var(--mono)">https://raw.githubusercontent.com/Moonfin-Client/Plugin/refs/heads/master/manifest.json</code> → Catalog → install Moonbase</span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="m2" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Set Seerr URL + API key</strong><code style="font-family:var(--mono)">http://seerr:5055</code> + the key from Seerr → Settings → General</span></label></li>
+        <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="m3" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Open Moonfin web</strong><code style="font-family:var(--mono)">http://&lt;mini-pc-IP&gt;:8096/Moonfin/Web/</code></span></label></li>
+      </ul>
+    </div>
+
+    <div class="note danger" style="margin-top:14px"><span class="ico">🧨</span><div><strong>Gotchas that cost hours (already fixed in this playbook):</strong>
+      <ul style="margin-top:6px;color:var(--text-dim)">
+        <li><code>SERVER_COUNTRIES</code>, not <code>SERVER_REGIONS</code>, for ProtonVPN.</li>
+        <li>Prowlarr indexers must point at <code>http://prowlarr:9696/…</code> — never <code>streamnico.local</code> (resolves to an unreachable IPv6 link-local inside Docker).</li>
+        <li>qBittorrent: disable <strong>Host header validation</strong> (Web UI → Options) or the <code>8081→8080</code> remap returns 401.</li>
+        <li>Magnet links stall through the VPN (DHT blocked) — use <strong>.torrent files</strong>.</li>
+        <li>Radarr: use an <strong>HD-1080p (no Remux)</strong> quality profile — Remux is 40–80 GB per film.</li>
+        <li>Auto-fill the catalog: Radarr → Import Lists → <strong>TMDB Popular</strong> (auto-add + auto-download).</li>
+        <li>ProtonVPN: use <code>PORT_FORWARD_ONLY: "on"</code> and enable <strong>NAT-PMP</strong> when generating the WireGuard config, or there is no forwarded port.</li>
+        <li>Tailscale container: use <code>network_mode: host</code> (or install Tailscale on the host) — the default bridge container can't reach Jellyfin; remove <code>hostname:</code> and set <code>TS_HOSTNAME: streamnico</code> instead.</li>
+        <li>fstab: add <code>nofail</code> to the HDD line so a missing drive doesn't drop the headless box into emergency mode.</li>
+      </ul>
+    </div></div>
   </section>
 
   <!-- PHASE 7 -->
@@ -2864,37 +2930,38 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
       <span class="phase">Voice</span>
       <h2>Home Voice Assistant — Kiosk Setup</h2>
     </div>
-    <p class="lead">The second build project: turn the Redmi Pad SE into a wall-mounted Home Assistant dashboard with hands-free voice control. <strong>Kiosk Satellite</strong> is free, fully local, and subscription-free — the wake word runs on-device.</p>
+    <p class="lead">The second build project: a fully local, subscription-free voice assistant. The <strong>Home Assistant Voice Preview Edition</strong> is the ears &amp; mouth, the <strong>G3 Plus</strong> runs Whisper (speech-to-text) + Piper (text-to-speech) in Docker, the <strong>HA Green</strong> is the brain, and a wall-mounted tablet is the screen.</p>
 
     <div class="spec-grid">
       <div class="spec">
-        <div class="label">Hub · <span class="must">MUST</span></div>
-        <div class="value">Home Assistant Green (or any HAOS host)</div>
+        <div class="label">Voice PE · <span class="must">MUST</span></div>
+        <div class="value">Home Assistant Voice Preview Edition — wake word + mic + speaker on-device</div>
       </div>
       <div class="spec">
-        <div class="label">Tablet · <span class="must">MUST</span></div>
-        <div class="value">Android 8+ · 4GB+ RAM</div>
+        <div class="label">Speech engine · <span class="must">MUST</span></div>
+        <div class="value">G3 Plus runs Whisper (STT) + Piper (TTS) in Docker</div>
+      </div>
+      <div class="spec">
+        <div class="label">Brain · <span class="must">MUST</span></div>
+        <div class="value">Home Assistant Green (or any HAOS host)</div>
       </div>
       <div class="spec">
         <div class="label">Cloud · <span class="nice">NONE</span></div>
         <div class="value">All local — no Nabu Casa subscription</div>
       </div>
-      <div class="spec">
-        <div class="label">Voice pipeline · <span class="must">REQUIRED</span></div>
-        <div class="value">Piper (TTS) + openWakeWord + local STT</div>
-      </div>
     </div>
 
-    <div class="note warn" style="margin-top:16px"><span class="ico">📦</span><div><strong>Two halves to this build:</strong> configure the Home Assistant hub <em>first</em> (no tablet needed — do it before the trip), then set up the tablet (~10 min, APK only, no Play Store or Google account required).</div></div>
+    <div class="note warn" style="margin-top:16px"><span class="ico">📦</span><div><strong>Two halves to this build:</strong> configure the speech engine + hub <em>first</em> (no tablet needed), then set up the tablet (display + touch only — the Voice PE does all listening, so the tablet needs no microphone).</div></div>
 
     <div class="card" style="margin-top:16px">
-      <h3 style="font-size:1rem;margin-bottom:14px">🛠 Part A · On the Home Assistant hub</h3>
-      <p style="font-size:.82rem;color:var(--text-faint);margin-bottom:10px"><strong style="color:var(--text)">Do this before the trip</strong> — it needs no tablet.</p>
+      <h3 style="font-size:1rem;margin-bottom:14px">🛠 Part A · Speech engine on the G3 Plus + hub config</h3>
+      <p style="font-size:.82rem;color:var(--text-faint);margin-bottom:10px"><strong style="color:var(--text)">Do this before the trip</strong> — it needs no tablet or Voice PE.</p>
       <ul class="nego">
-        <li><strong>Install the Wyoming add-ons:</strong> Settings → Add-ons → Add-on store → Piper (TTS), openWakeWord, and wyoming-onnx-asr (STT). On the Green's modest hardware, onnx-asr/Parakeet is noticeably lighter than faster-whisper.</li>
-        <li><strong>Build a local Assist pipeline:</strong> Settings → Voice assistants → Add assistant → pick local STT + Piper + openWakeWord. Everything stays on the LAN — no Nabu Casa subscription.</li>
-        <li><strong>Install HACS:</strong> Settings → Apps → add repository github.com/hacs/addons → install "Get HACS" → restart Home Assistant.</li>
-        <li><strong>Install Voice Satellite:</strong> HACS → Custom repositories → add jxlarrea/voice-satellite-card-integration → download → restart. (With Kiosk Satellite's built-in voice you can skip this — but installing it costs nothing and covers both setups.)</li>
+        <li><strong>Create /opt/voice-services/docker-compose.yml</strong> with <code>rhasspy/wyoming-whisper</code> (port 10300, <code>--model tiny-int8 --language nl</code>) and <code>rhasspy/wyoming-piper</code> (port 10200, <code>--voice nl_NL-mls-medium</code>).</li>
+        <li><strong>docker compose up -d</strong> then <code>docker compose logs -f</code> to confirm both come up cleanly.</li>
+        <li><strong>HA → Settings → Devices &amp; Services → Add Integration → Wyoming</strong> → add Whisper at <code>tcp://&lt;G3-PLUS-IP&gt;:10300</code> and Piper at <code>tcp://&lt;G3-PLUS-IP&gt;:10200</code>.</li>
+        <li><strong>Settings → Voice assistants → Add assistant</strong> → conversation: Home Assistant (local); STT: Wyoming Whisper; TTS: Wyoming Piper. The Voice PE handles the wake word on-device — no openWakeWord add-on needed.</li>
+        <li><strong>Settings → Voice assistants → Expose</strong> → add the lights, switches, covers and scripts you want to control, with good names and aliases.</li>
       </ul>
       <ul class="checklist" style="margin-top:6px">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="va1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Wyoming add-ons installed</strong>Piper, openWakeWord, wyoming-onnx-asr</span></label></li>
@@ -2904,17 +2971,15 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
     </div>
 
     <div class="card" style="margin-top:12px">
-      <h3 style="font-size:1rem;margin-bottom:14px">📱 Part B · On the tablet</h3>
-      <p style="font-size:.82rem;color:var(--text-faint);margin-bottom:10px"><strong style="color:var(--text)">~10 minutes</strong> · APK only, no Play Store or Google account needed (works fine on Chinese ROMs)</p>
+      <h3 style="font-size:1rem;margin-bottom:14px">📱 Part B · Voice PE + tablet</h3>
+      <p style="font-size:.82rem;color:var(--text-faint);margin-bottom:10px"><strong style="color:var(--text)">~15 minutes</strong> · the tablet is display + touch only (the Voice PE handles all listening)</p>
       <ul class="nego">
-        <li><strong>Create a long-lived access token:</strong> HA → your profile → Security → Long-lived access tokens → copy it somewhere safe.</li>
-        <li><strong>Sideload Kiosk Satellite:</strong> download the APK from the project's GitHub releases page; allow "install from unknown sources" once when prompted.</li>
-        <li><strong>Run the setup wizard:</strong> enter your HA URL (http://homeassistant.local:8123) + the token → pick your dashboard → leave Voice Satellite enabled → choose wake word (e.g. "Okay Nabu") and the local pipeline.</li>
-        <li><strong>Confirm discovery:</strong> the tablet shows up under Settings → Devices &amp; services on the Green → assign it to a room/area.</li>
-        <li><strong>Enable the ESPHome connection</strong> in the app settings → screen, volume, motion, and battery become HA entities you can automate.</li>
-        <li><strong>Kill battery restrictions:</strong> Xiaomi/HyperOS → Settings → Apps → Kiosk Satellite → Battery saver → No restrictions. Otherwise Android will freeze the wake word overnight.</li>
-        <li><strong>Protect the battery:</strong> automation on the smart plug — OFF at 80%, ON at 20% (uses the battery sensor from the step above).</li>
-        <li><strong>Optional — remote admin UI:</strong> browse to http://&lt;tablet-ip&gt;:2324 from your laptop for fine-tuning without touching the wall mount.</li>
+        <li><strong>Pair the Voice PE</strong> in HA → Settings → Devices &amp; services → add the device → assign the voice pipeline you just created.</li>
+        <li><strong>Test:</strong> "Hey Jarvis, turn on the kitchen light" → measure latency. If replies feel slow (&gt;2s), downshift the Whisper model.</li>
+        <li><strong>Tablet:</strong> install the Home Assistant app → log in via local IP (or Tailscale) → open your dashboard.</li>
+        <li><strong>Create a long-lived access token</strong> (HA → profile → Security) if you add Kiosk Satellite for a locked-down kiosk UI.</li>
+        <li><strong>Kill battery restrictions</strong> for the HA app, and enable the 85% charge limit if the tablet offers it (optional smart-plug 20–80% cycle as a second layer).</li>
+        <li><strong>Optional:</strong> add an Assist card on the dashboard as a push-to-talk backup.</li>
       </ul>
       <ul class="checklist" style="margin-top:6px">
         <li><label style="display:flex;gap:12px;align-items:flex-start;width:100%;cursor:pointer"><input type="checkbox" id="vb1" data-persist><span class="box"><svg viewBox="0 0 12 12" fill="none"><path d="M2 6l3 3 5-6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><strong>Long-lived access token created</strong></span></label></li>
@@ -2924,7 +2989,7 @@ ls -li /mnt/media/tv/&lt;series&gt;/&lt;episode-file&gt;<span class="cmt">
       </ul>
     </div>
 
-    <div class="note ok" style="margin-top:16px"><span class="ico">🎙️</span><div><strong>Wake-word tip:</strong> if the kiosk misses you, check the mic permissions and "no restrictions" battery setting first — those two cause most reliability problems.</div></div>
+    <div class="note ok" style="margin-top:16px"><span class="ico">🎙️</span><div><strong>Architecture recap:</strong> Voice PE = ears &amp; mouth (wake word + mic + speaker) · G3 Plus = speech engine (Whisper + Piper) · HA Green = brain · Tablet = screen. Everything runs on your LAN — no cloud, no subscription.</div></div>
   </section>
 
   <!-- VOICE DONE -->

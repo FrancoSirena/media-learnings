@@ -137,10 +137,13 @@ Once the Docker stack is up, reach each UI at:
 | Service    | URL                    | Notes |
 |------------|------------------------|-------|
 | Jellyfin   | http://streamnico:8096   | Media playback |
-| Seerr  | http://streamnico:5055   | Request movies/series |
+| Moonfin    | http://streamnico:8096/Moonfin/Web/ | Seerr catalog + request + watch (one app) |
+| Seerr  | http://streamnico:5055   | Request manager (backend) |
+| Bazarr     | http://streamnico:6767   | Subtitles (EN + PT) |
 | Sonarr     | http://streamnico:8989   | TV |
 | Radarr     | http://streamnico:7878   | Movies |
 | Prowlarr   | http://streamnico:9696   | Indexers |
+| FlareSolverr | http://streamnico:8191 | Cloudflare bypass for Prowlarr |
 | qBittorrent | http://streamnico:8081  | WebUI (routed through Gluetun/VPN) |
 
 ### 2.5 Firewall (only if UFW is enabled)
