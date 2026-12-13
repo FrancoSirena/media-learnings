@@ -1,0 +1,25 @@
+# Streamnico — self-hosted "local Netflix"
+
+A self-hosted media server on a GMKtec G3 Plus mini PC: VPN-protected torrenting, Jellyfin + Moonfin playback, Seerr requests, automatic discovery with taste-based recommendations, subtitles (EN + PT-BR), a single-pane dashboard, and a music stack (Lidarr + Finamp).
+
+## Read the full design
+
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — extensive engineering notes: every service, every data flow, the recommendation engine, the self-healing automation, storage/hardlinks, networking, security, and the hard-won gotchas.
+- **[MINI-PC-SETUP.md](MINI-PC-SETUP.md)** — the step-by-step build playbook.
+- **[index.html](index.html)** — the original checklist/plan (rendered playbook).
+
+## Code
+
+All custom code lives in [`code/`](code/) — redacted of secrets:
+
+| File | Purpose |
+|---|---|
+| `code/docker-compose.yml` | the entire 15-service stack |
+| `code/recs/recs.py` | cron auto-fill: taste → TMDB discover → Radarr |
+| `code/recs/recs_web.py` | mobile web app: rate / manage / re-download (PWA) |
+| `code/recs/cleanup_report.py` | nightly self-healing (dedupe, auto-search, watched-delete…) |
+| `code/port-sync.sh` | gluetun VPN port → qBittorrent |
+| `code/homepage/*.yaml` | dashboard layout |
+| `code/byparr-proxy/*` | Cloudflare-solving indexer proxy (1337x) |
+
+> ⚠️ **Secrets are redacted** — replace `<REDACTED_*>` with real values to run. Keep this repo **private** if you ever add real keys back.

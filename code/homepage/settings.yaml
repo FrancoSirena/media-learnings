@@ -1,0 +1,13 @@
+title: Streamnico
+theme: dark
+color: slate
+layout:
+  Media:
+    style: row
+    columns: 4
+  Automation:
+    style: row
+    columns: 4
+  Downloads:
+    style: row
+    columns: 2

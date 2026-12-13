@@ -1,0 +1,226 @@
+name: streamnico
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "8081:8080"        # qBittorrent WebUI
+    environment:
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY}
+      WIREGUARD_ADDRESSES: 10.2.0.2/32
+      SERVER_COUNTRIES: Netherlands
+      VPN_PORT_FORWARDING: "on"
+      VPN_PORT_FORWARDING_PROVIDER: protonvpn
+    volumes:
+      - ./gluetun:/gluetun
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+      WEBUI_PORT: 8080
+      WEBUI_PASSWORD: <REDACTED_QB_PASSWORD>
+    volumes:
+      - ./qbittorrent:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    ports:
+      - "8096:8096"
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "993"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+      JELLYFIN_PublishedServerUrl: http://streamnico
+    volumes:
+      - ./jellyfin:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    ports:
+      - "8989:8989"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./sonarr:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    ports:
+      - "7878:7878"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./radarr:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    ports:
+      - "8686:8686"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./lidarr:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    ports:
+      - "9696:9696"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./prowlarr:/config
+    restart: unless-stopped
+
+  seerr:
+    image: seerr/seerr:latest
+    container_name: seerr
+    ports:
+      - "5055:5055"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./seerr:/app/config
+    restart: unless-stopped
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: tailscale
+    hostname: streamnico
+    network_mode: host
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+    volumes:
+      - ./tailscale:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    restart: unless-stopped
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    environment:
+      LOG_LEVEL: info
+    ports:
+      - "8191:8191"
+    restart: unless-stopped
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    ports:
+      - "6767:6767"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./bazarr:/config
+      - /mnt/media:/data
+    restart: unless-stopped
+
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    ports:
+      - "3000:3000"
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: 192.168.68.81:3000,streamnico.local:3000,localhost:3000,100.84.193.57:3000,streamnico.tailcab4cc.ts.net:3000
+      PUID: 1000
+      PGID: 1000
+    volumes:
+      - ./homepage:/app/config
+      - /mnt/media:/mnt/media:ro
+    restart: unless-stopped
+
+  byparr:
+    image: ghcr.io/thephaseless/byparr:latest
+    container_name: byparr
+    ports:
+      - "8192:8191"
+    restart: unless-stopped
+
+  byparr-proxy:
+    build: ./byparr-proxy
+    container_name: byparr-proxy
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+    environment:
+      UPSTREAM: https://1337x.st
+      BYPARR: http://byparr:8191/v1
+    depends_on:
+      - byparr
+
+  recs-web:
+    image: python:3.12-slim
+    container_name: recs-web
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./recs:/recs
+      - ./radarr:/radarr:ro
+      - ./sonarr:/sonarr:ro
+    command: ["python", "-u", "/recs/recs_web.py"]
+    restart: unless-stopped
+
+  byparr-proxy-eztv:
+    build: ./byparr-proxy
+    container_name: byparr-proxy-eztv
+    restart: unless-stopped
+    ports:
+      - "8889:8888"
+    environment:
+      UPSTREAM: https://eztvx.to
+      BYPARR: http://byparr:8191/v1
+    depends_on:
+      - byparr

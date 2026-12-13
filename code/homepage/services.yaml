@@ -1,0 +1,51 @@
+- Media:
+    - Jellyfin:
+        icon: sh-jellyfin
+        href: http://192.168.68.81:8096
+        description: Watch your library
+    - Moonfin:
+        icon: sh-jellyfin
+        href: http://192.168.68.81:8096/Moonfin/Web/
+        description: Seerr catalog + request + watch
+    - Seerr:
+        icon: sh-overseerr
+        href: http://192.168.68.81:5055
+        description: Request content
+    - Suggestions:
+        icon: mdi-movie-search-outline
+        href: http://192.168.68.81:8090
+        description: Rate what to watch next (with posters)
+- Automation:
+    - Sonarr:
+        icon: sh-sonarr
+        href: http://192.168.68.81:8989
+        widget:
+          type: sonarr
+          url: http://sonarr:8989
+          key: <REDACTED_API_KEY>
+    - Radarr:
+        icon: sh-radarr
+        href: http://192.168.68.81:7878
+        widget:
+          type: radarr
+          url: http://radarr:7878
+          key: <REDACTED_API_KEY>
+    - Prowlarr:
+        icon: sh-prowlarr
+        href: http://192.168.68.81:9696
+    - Bazarr:
+        icon: sh-bazarr
+        href: http://192.168.68.81:6767
+- Downloads:
+    - qBittorrent:
+        icon: sh-qbittorrent
+        href: http://192.168.68.81:8081
+        description: Torrents
+        widget:
+          type: qbittorrent
+          url: http://gluetun:8080
+          username: admin
+          password: <REDACTED_QB_PASSWORD>
+    - FlareSolverr:
+        icon: sh-flaresolverr
+        href: http://192.168.68.81:8191
