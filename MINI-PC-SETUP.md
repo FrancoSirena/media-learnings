@@ -181,3 +181,16 @@ Then from any device on your Tailscale network:
 
 Only the services you want on the VPN/remote path need to be reachable through Tailscale;
 Jellyfin and Seerr are the normal ones to reach remotely.
+
+---
+
+## 3. Playback stability (Samsung TV)
+
+Root causes and measured fixes: [docs/PLAYBACK-STABILITY.md](docs/PLAYBACK-STABILITY.md) (in the media-learnings repo). Quick rules:
+
+- **Moonfin bitrate:** Auto/max for episodes and normal 4K. Use **20 Mbit/s** only for heavy files (Oppenheimer, Home Alone 1–2, Michael); the server then re-encodes in real time with QSV.
+- **Best upgrade:** an Ethernet cable to the TV (100 Mbit/s, no Wi-Fi queueing).
+- **Jellyfin → Playback → Transcoding:** hardware decoding must include **HEVC, VP9, AV1**.
+- **Radarr 2160p size cap:** 150 MB/min (≈ 20 Mbit/s).
+- **Bazarr:** "Ignore embedded PGS/VobSub" on, so TVs get text `.srt` subtitles.
+- **Server changelog + rollbacks:** `~/streamnico/ops/README.md`.
