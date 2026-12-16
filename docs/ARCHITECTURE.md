@@ -271,6 +271,13 @@ Internal service names resolve over the Docker network: `radarr`, `sonarr`, `lid
 - Radarr does **not** search a movie that was added after its release date → the nightly auto-search is mandatory.
 - The `PUT`/`DELETE` HTTP methods were silently falling back to `GET` in one helper → actions "did nothing". Always pass `method=` explicitly.
 - A global find/replace on Moonfin's `index.html` renamed `window.MoonfinHlsBridge` and broke the whole app — rebrand only *cosmetic* strings.
+- qBittorrent silently ignores unknown preference keys (`global_up_limit` "worked" but did nothing) → read settings back after setting them.
+- Jellyfin extracts embedded subtitles on first play by reading the whole file → pre-extract nightly (`ops/prewarm_subs.py`).
+- Jellyfin "QSV" ≠ everything accelerated: HEVC hardware *decoding* was off (only h264/vc1) → 0.48× transcodes. Enable hevc/vp9/av1 decode.
+- A host sysctl (BBR) does not apply inside a container's network namespace → set `sysctls:` in compose.
+- The Samsung TV's Wi-Fi tops out ~35–45 Mbit/s; direct play has no adaptive bitrate → cap 4K grabs at ~20 Mbit/s (Radarr 150 MB/min).
+- Bazarr counts embedded PGS (image) subs as "English present" → enable "ignore PGS/VobSub" so a text `.srt` is fetched.
+- Full story: [PLAYBACK-STABILITY.md](PLAYBACK-STABILITY.md).
 
 ---
 
@@ -285,6 +292,8 @@ Internal service names resolve over the Docker network: `radarr`, `sonarr`, `lid
 | `code/port-sync.sh` | gluetun port → qBittorrent sync |
 | `code/homepage/*.yaml` | dashboard layout |
 | `code/byparr-proxy/*` | Cloudflare-solving indexer proxy (1337x) |
+| `code/ops/*` | playback guard, subtitle prewarm, TV debug logger, server changelog |
+| `code/watchdog.sh`, `code/system/*` | health watchdog, systemd units, BBR sysctl, netplan, crontab |
 
 ---
 

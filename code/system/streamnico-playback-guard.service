@@ -1,0 +1,13 @@
+[Unit]
+Description=Streamnico: throttle qBittorrent while someone is watching Jellyfin
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+User=franco_sirena
+ExecStart=/usr/bin/python3 /home/franco_sirena/streamnico/ops/playback_guard.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

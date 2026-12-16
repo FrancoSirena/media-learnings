@@ -49,11 +49,13 @@ services:
       - /dev/dri:/dev/dri
     group_add:
       - "993"
+    sysctls:
+      net.ipv4.tcp_congestion_control: bbr   # paced sending; see docs/PLAYBACK-STABILITY.md
     environment:
       PUID: 1000
       PGID: 1000
       TZ: Europe/Amsterdam
-      JELLYFIN_PublishedServerUrl: http://streamnico
+      JELLYFIN_PublishedServerUrl: http://192.168.68.81
     volumes:
       - ./jellyfin:/config
       - /mnt/media:/data

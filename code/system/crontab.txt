@@ -1,0 +1,5 @@
+*/5 * * * * /home/franco_sirena/streamnico/port-sync.sh >> /home/franco_sirena/streamnico/port-sync.log 2>&1
+30 7 * * * /usr/bin/python3 /home/franco_sirena/streamnico/recs/cleanup_report.py >> /home/franco_sirena/streamnico/recs/cleanup.log 2>&1
+*/5 * * * * /home/franco_sirena/streamnico/watchdog.sh
+0 4 * * * /usr/bin/python3 /home/franco_sirena/streamnico/recs/tracker.py >> /home/franco_sirena/streamnico/recs/tracker.log 2>&1
+30 2 * * * /usr/bin/python3 /home/franco_sirena/streamnico/ops/prewarm_subs.py 3 >> /home/franco_sirena/streamnico/ops/prewarm_subs.log 2>&1

@@ -1,0 +1,13 @@
+[Unit]
+Description=Streamnico: per-stream TCP pacing (fq maxrate) so Wi-Fi TVs never get flooded
+BindsTo=sys-subsystem-net-devices-enp3s0.device
+After=sys-subsystem-net-devices-enp3s0.device network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/tc qdisc replace dev enp3s0 root fq maxrate 120mbit
+ExecStop=/usr/sbin/tc qdisc del dev enp3s0 root
+
+[Install]
+WantedBy=multi-user.target sys-subsystem-net-devices-enp3s0.device

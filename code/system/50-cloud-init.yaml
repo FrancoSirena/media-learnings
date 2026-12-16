@@ -1,0 +1,16 @@
+# Streamnico: wired only. Wi-Fi removed so there is a single, deterministic path for streams.
+# Previous config (with Wi-Fi) backed up at /root/50-cloud-init.yaml.bak-streamnico
+network:
+  version: 2
+  ethernets:
+    enp3s0:
+      dhcp4: no
+      addresses:
+        - 192.168.68.81/22
+      routes:
+        - to: default
+          via: 192.168.68.1
+      nameservers:
+        addresses:
+          - 192.168.68.1
+          - 1.1.1.1

@@ -25,16 +25,30 @@ def qb_torrents():
         capture_output=True, text=True, timeout=60)
     return json.loads(out.stdout)
 
+def qb_delete(hashes, delete_files=True):
+    if not hashes:
+        return
+    h = "|".join(hashes)
+    subprocess.run(["docker","exec","qbittorrent","sh","-c",
+        "curl -s -c /tmp/qb.cookies -o /dev/null -H 'Origin: http://localhost:8080' -d 'username=admin&password=<REDACTED_QB_PASSWORD>' http://localhost:8080/api/v2/auth/login; curl -s -b /tmp/qb.cookies -d 'hashes=%s&deleteFiles=%s' http://localhost:8080/api/v2/torrents/delete" % (h, "true" if delete_files else "false")],
+        capture_output=True, text=True, timeout=60)
+
 L = []
 L.append("CLEANUP REPORT - %s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
 L.append("=" * 55)
 
 torrents = qb_torrents()
 dead = [t for t in torrents if t["state"] == "stalledDL" and t.get("num_seeds", 0) == 0]
-L.append("\n[1] STALLED (0 seeds) - safe to REMOVE from queue:")
+qb_delete([t["hash"] for t in dead])
+orphans = [t for t in torrents if t["state"] == "missingFiles"]
+qb_delete([t["hash"] for t in orphans], delete_files=False)
+L.append("\n[1] STALLED (0 seeds) - auto-removed %d:" % len(dead))
 L.append("   none" if not dead else "")
 for t in dead:
     L.append("   - %s (%.1f GB)" % (t["name"][:58], t["size"]/1e9))
+L.append("\n[1b] MISSING-FILES torrents - removed from qBittorrent (files kept) %d:" % len(orphans))
+for t in orphans:
+    L.append("   - %s" % t["name"][:58])
 
 movies = get("http://127.0.0.1:7878/api/v3/movie", RADARR_KEY)
 missing = [m for m in movies if m.get("monitored") and not m.get("hasFile")]
