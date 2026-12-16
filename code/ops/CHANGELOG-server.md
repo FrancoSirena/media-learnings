@@ -49,3 +49,8 @@ Evidence: Moonfin requested Stream.pgssub for Oppenheimer's PGS track -> Jellyfi
 Change 1: user danico SubtitleMode Default -> Smart, AudioLanguagePreference/SubtitleLanguagePreference = eng (subs auto-on only when audio isn't English; Czech forced track no longer chosen). Remaining image auto-selects: The Godfather (forced English DVDSUB for Italian dialogue) and Interstellar (default English PGS, already cached).
 Change 2: ops/prewarm_subs.py also pre-extracts the image track Jellyfin would auto-select (DefaultSubtitleStreamIndex from PlaybackInfo), requested as Stream.<codec> like Moonfin does. `--dry-run` lists what it would do.
 Rollback: user config backup ops/jellyfin-user-config.bak-2026-12-16.json (POST to /Users/{id}/Configuration) or Moonfin/Jellyfin subtitle settings; prewarm_subs.py.bak-2026-12-16.
+
+## 2026-12-16: every title gets English text subs (Bazarr language profiles)
+Evidence: library scan found 19 items without an English text subtitle. Cause: Bazarr only searches titles with a language profile; 12/70 movies and 2/10 series (Castlevania, Why Women Kill) had none, because "default profile for new movies" was off (it was on for series).
+Change: Bazarr movie_default_enabled=true, movie_default_profile=1 ("Danico": en, pt, pt-BR); profile 1 assigned to the 14 titles; searched + manual best-score fallback. Result: 262/263 items have English text subs (Hansel & Gretel's Halloween: none exist at opensubtitles.com/subdl); 18/18 Portuguese-audio items have Portuguese text subs. Marighella's English sub is a low-score match (51) - timing may be off.
+Rollback: Bazarr > Settings > Languages > default settings for movies (untick); per-title profile in Bazarr.

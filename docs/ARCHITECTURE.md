@@ -280,6 +280,7 @@ Internal service names resolve over the Docker network: `radarr`, `sonarr`, `lid
 - Each embedded **image** subtitle track (PGS/DVD) costs a full-file read when selected; Jellyfin may auto-select forced/default ones → Smart subtitle mode + prewarm the auto-selected image track. 66 GB files hit Jellyfin's 30-min extraction timeout.
 - Re-encoding HDR without tone mapping looks grey → enable **VPP** tone mapping (OpenCL isn't in the linuxserver image without a mod).
 - Resume points are only saved after `MinResumePct` (default 5%) → lowered to 1%.
+- Bazarr ignores any title without a language profile, and "default profile for new movies" was off → 12 movies had no subtitles searched at all. Turn the default on for movies *and* series.
 - Full story: [PLAYBACK-STABILITY.md](PLAYBACK-STABILITY.md).
 
 ---
