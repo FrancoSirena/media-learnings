@@ -54,3 +54,15 @@ Rollback: user config backup ops/jellyfin-user-config.bak-2026-12-16.json (POST 
 Evidence: library scan found 19 items without an English text subtitle. Cause: Bazarr only searches titles with a language profile; 12/70 movies and 2/10 series (Castlevania, Why Women Kill) had none, because "default profile for new movies" was off (it was on for series).
 Change: Bazarr movie_default_enabled=true, movie_default_profile=1 ("Danico": en, pt, pt-BR); profile 1 assigned to the 14 titles; searched + manual best-score fallback. Result: 262/263 items have English text subs (Hansel & Gretel's Halloween: none exist at opensubtitles.com/subdl); 18/18 Portuguese-audio items have Portuguese text subs. Marighella's English sub is a low-score match (51) - timing may be off.
 Rollback: Bazarr > Settings > Languages > default settings for movies (untick); per-title profile in Bazarr.
+
+## 2026-12-16: all torrent-site traffic through the VPN + qBittorrent hardening
+Evidence: audit showed qBittorrent behind Gluetun (VPN IP, kill switch, no IPv6, DoT DNS) but Prowlarr, FlareSolverr, Byparr and both byparr-proxies reached torrent sites from the HOME IP.
+Change:
+- prowlarr, flaresolverr, byparr, byparr-proxy, byparr-proxy-eztv now `network_mode: service:gluetun`; their host ports (9696, 8191, 8192, 8888, 8889) are published on gluetun, so Sonarr/Radarr/Lidarr URLs (streamnico.local:9696) are unchanged.
+- Byparr listens on 8192 inside the namespace (PORT env); proxies use BYPARR=http://127.0.0.1:8192/v1, eztv proxy PORT=8889.
+- Prowlarr: 1337x baseUrl http://127.0.0.1:8888, FlareSolverr proxy host http://127.0.0.1:8191/.
+- 1337x upstream 1337x.st -> 1337x.to: .st returns Cloudflare "Access denied" to the ProtonVPN range; .to and 1337xx.to work.
+- qBittorrent: bound to tun0, anonymous mode on, encryption required (was "prefer").
+Verified: all five services + qBittorrent exit via VPN; indexer tests 6/6 OK; search "dune prophecy" 220 results (80 from 1337x) = same as baseline, 62s vs 110s; Sonarr/Radarr testall OK.
+Kill-switch test: `ip link set tun0 down` in gluetun -> prowlarr/byparr/qbittorrent had NO internet (no fallback to home IP); Gluetun self-healed in ~20s; port forwarding got a new port, port-sync.sh (cron */5) applies it.
+Rollback: docker-compose.yml.bak-before-vpn-search-2026-12-16 + `docker compose up -d`; Prowlarr URLs back to http://byparr-proxy:8888 and http://flaresolverr:8191/; qbit prefs in ops/qbit-prefs.bak-2026-12-16.json.

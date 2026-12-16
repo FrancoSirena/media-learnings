@@ -281,6 +281,9 @@ Internal service names resolve over the Docker network: `radarr`, `sonarr`, `lid
 - Re-encoding HDR without tone mapping looks grey → enable **VPP** tone mapping (OpenCL isn't in the linuxserver image without a mod).
 - Resume points are only saved after `MinResumePct` (default 5%) → lowered to 1%.
 - Bazarr ignores any title without a language profile, and "default profile for new movies" was off → 12 movies had no subtitles searched at all. Turn the default on for movies *and* series.
+- Only qBittorrent was behind the VPN; Prowlarr/Byparr/FlareSolverr searched torrent sites from the home IP → all now `network_mode: service:gluetun` (ports published on gluetun). Containers sharing one namespace can't share ports → Byparr on 8192, eztv proxy on 8889.
+- 1337x.st returns Cloudflare "Access denied" to VPN ranges; 1337x.to works.
+- Kill-switch tested by `ip link set tun0 down` inside gluetun: no internet, no home-IP fallback; self-heals in ~20s and port-sync.sh re-applies the new forwarded port.
 - Full story: [PLAYBACK-STABILITY.md](PLAYBACK-STABILITY.md).
 
 ---
