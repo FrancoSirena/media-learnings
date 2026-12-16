@@ -1,0 +1,14 @@
+[Unit]
+Description=Streamnico: log TV Wi-Fi health during playback, email if it degrades
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+User=franco_sirena
+Environment=TZ=Europe/Amsterdam
+ExecStart=/usr/bin/python3 /home/franco_sirena/streamnico/ops/tv_wifi_monitor.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

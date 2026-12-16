@@ -507,6 +507,38 @@ def add_lidarr_artist(name):
     return lidarr("/artist", "POST", o)
 
 
+_rescan_pending = [False]
+_watch = {"ts": 0, "on": False}
+
+
+def someone_watching():
+    """True while any Jellyfin client plays a video (not paused for >10 min). Disk-heavy work waits:
+    the media disk is a USB SMR drive, and imports + rescans during playback made the TV stall."""
+    if time.time() - _watch["ts"] < 30:
+        return _watch["on"]
+    on = False
+    try:
+        for s in jf("/Sessions?ActiveWithinSeconds=900"):
+            n = s.get("NowPlayingItem") or {}
+            if n.get("MediaType") == "Video" or n.get("Type") in ("Movie", "Episode"):
+                on = True
+    except Exception:
+        on = False
+    _watch.update(ts=time.time(), on=on)
+    return on
+
+
+def music_rescan():
+    try:
+        for v in jf("/Library/VirtualFolders"):
+            if v.get("CollectionType") == "music":
+                jf("/Items/%s/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default" % v["ItemId"], "POST")
+        _rescan_pending[0] = False
+        log("asked Jellyfin to rescan the music library")
+    except Exception as e:
+        log("music rescan failed: %s" % e)
+
+
 def process_wants():
     """Move each album request forward: artist in Lidarr -> album matched ->
     monitored + searched -> downloaded. Only that album, never the discography."""
@@ -537,9 +569,11 @@ def process_wants():
             if st.get("trackFileCount", 0) and st.get("percentOfTracks", 0) >= 90:
                 if w["status"] != "done":
                     w.update(status="done", done_ts=time.time()); changed = True
-                    threading.Thread(target=lambda: (time.sleep(5), jf("/Library/Refresh", "POST")), daemon=True).start()
+                    _rescan_pending[0] = True      # music library only, and only when nobody is watching
                 continue
             if w["status"] in ("searching", "downloading") and w.get("searched") and time.time() - w["searched"] > 900:
+                if someone_watching():
+                    continue    # no Soulseek downloads/imports while a video plays
                 try:
                     q = lidarr("/queue?pageSize=200").get("records", [])
                     if w.get("slsk") or not any(r.get("albumId") == match["id"] for r in q):
@@ -750,6 +784,8 @@ def wants_loop():
     while True:
         try:
             process_wants()
+            if _rescan_pending[0] and not someone_watching():
+                music_rescan()
         except Exception:
             log("wants loop:", traceback.format_exc())
         _wake.wait(60); _wake.clear()

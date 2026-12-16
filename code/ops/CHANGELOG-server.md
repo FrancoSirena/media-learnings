@@ -104,3 +104,13 @@ Note: recreating gluetun (new port) cuts the network of every container in its n
 Still unavailable: ~17 requests are compilations/live/EPs or credited to another artist, which Lidarr's metadata profile (Album/Studio/Official only) doesn't list.
 Also in the app: "Only in my library" switch (Home/Search/artist pages), "Up next" in the player + toast on start, two-way artist radio + genre-word fallback, Deezer covers for albums Jellyfin has none for.
 Rollback: docker compose stop slskd; remove the `slskd:` block and the 5030 port (backup docker-compose.yml.bak-before-slskd-2026-12-16).
+
+## 2026-12-16 20:20: TV lag during Dune, caused by the music app
+Evidence: Dune (1080p, 16.8 Mbit/s, DirectPlay) lagged; server idle otherwise. Jellyfin log: 26 full library scans 18:50-19:44, one per album the music app imported (39 Soulseek/Lidarr imports moving files on the same USB SMR disk), plus audio image extraction.
+Fix (music-app/server.py): someone_watching() checks Jellyfin sessions (cached 30 s); while a video plays, no new Soulseek downloads, no imports, no rescans. Rescans are of the music library only, batched, after playback ends.
+
+## 2026-12-16: TV Wi-Fi health monitor (ops/tv_wifi_monitor.py, systemd streamnico-wifi-monitor)
+Why: 20:10 lag during Dune (1080p 16.8 Mbit/s DirectPlay) with the server idle: ping to TV 26-99 ms (normally 2-8), 4135 TCP retransmits on the stream, router ping 1.6 ms -> Wi-Fi to the TV, not the server. Recovered by itself (~10 ms).
+What: while a video plays, every 10 s logs ping avg/max/loss to the playing device + server out Mbit/s, disk busy %, qBittorrent speed to ops/tv_wifi.log ("<< WIFI BAD" when avg > 30 ms or loss > 10%). After 1 min bad: email (max every 2 h) saying whether the server was calm. Logs recovery.
+Options not taken yet: TV bitrate cap via Jellyfin remote limit (costs quality always); light ~8 Mbit/s copies of heavy movies.
+Rollback: sudo systemctl disable --now streamnico-wifi-monitor.
