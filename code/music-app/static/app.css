@@ -219,3 +219,15 @@ details.grp summary .ib svg{width:18px;height:18px}
   .card{width:170px}.card .art{width:170px;height:170px}.card .fab{top:120px}
   .hero{min-height:380px}
 }
+
+/* up next peek in the player */
+.peek{display:block;width:100%;text-align:left;margin-top:14px;padding:12px 14px;border-radius:12px;background:#ffffff14}
+.peek-h{display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-bottom:6px}
+.peek-h span{color:#ffffffa0;font-weight:600;font-size:13px}
+.peek-r{display:flex;align-items:center;gap:10px;padding:5px 0}
+.peek-r .cv{width:36px;height:36px;border-radius:4px;object-fit:cover;flex:none}
+.peek-r .tx{min-width:0}
+.peek-r b{display:block;font-size:14px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.peek-r small{display:block;color:#ffffffa0;font-size:12.5px}
+#np .np-art{min-height:0}
+#np .np-art img{width:auto;max-width:100%;max-height:min(42vh,420px)}

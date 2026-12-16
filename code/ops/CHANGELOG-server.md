@@ -94,3 +94,13 @@ Library: Lidarr renameTracks=true, RenameFiles moved all 1160 files into Artist/
 Lidarr profile 3 "Standard": Lossless allowed as least-preferred fallback (backup ops/lidarr-profile3.bak-2026-12-16.json).
 Brazilian albums: 80 single-album requests from the Spotify history. Finding: public indexers (1337x/TPB/Nyaa) have almost none of it (10/14 sampled albums: zero releases; rest 0 seeders).
 Rollback: docker compose stop music; remove the `music:` block (backup docker-compose.yml.bak-before-music-2026-12-16); recs_web.py.bak-2026-12-16; watchdog.sh.bak-2026-12-16.
+
+## 2026-12-16: Soulseek (slskd) for music the torrent sites don't have
+Why: Brazilian albums from the Spotify history had zero torrents (10/14 sampled) or 0 seeders; Soulseek had them (e.g. Acabou Chorare: 158 users).
+What: container `slskd` inside the gluetun VPN namespace (web UI :5030 on gluetun), config slskd/slskd.yml (random Soulseek account, creds in .slskd_secret.json, 600). Shares the music library read-only (3 upload slots, 2 MB/s). Downloads to /mnt/media/complete/slskd, kept 7 days.
+Bridge (music-app/server.py, slsk_step): a request with no torrent grab 15 min after Lidarr's search -> Soulseek search -> pick one folder whose name contains the album title, track count fits, MP3 >=192k (320 preferred) or FLAC, free upload slot -> download -> Lidarr ManualImport of files it matched to that album (>=75%, no rejections). Failed/stalled (30 min)/wrong files -> next source, max 3; max 4 at a time.
+Fixes found on the way: Lidarr's DownloadedAlbumsScan refuses files not from its own clients ("Failed to import") -> ManualImport; matching is accent-insensitive (Tábua == Tabua); self-titled albums need the folder named after the album.
+Note: recreating gluetun (new port) cuts the network of every container in its namespace: `docker compose up -d --force-recreate qbittorrent prowlarr flaresolverr byparr byparr-proxy byparr-proxy-eztv` then ./port-sync.sh.
+Still unavailable: ~17 requests are compilations/live/EPs or credited to another artist, which Lidarr's metadata profile (Album/Studio/Official only) doesn't list.
+Also in the app: "Only in my library" switch (Home/Search/artist pages), "Up next" in the player + toast on start, two-way artist radio + genre-word fallback, Deezer covers for albums Jellyfin has none for.
+Rollback: docker compose stop slskd; remove the `slskd:` block and the 5030 port (backup docker-compose.yml.bak-before-slskd-2026-12-16).

@@ -18,6 +18,7 @@ import struct
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse as up
 import urllib.error
 import urllib.request
@@ -52,8 +53,9 @@ def log(*a):
 # ---------------------------------------------------------------- helpers
 def norm(s):
     """Loose key for artist / album names: 'AC/DC' == 'AC-DC' == 'ac dc'."""
-    s = (s or "").lower().replace("&", " and ")
-    return re.sub(r"[^0-9a-zÀ-ɏ]+", "", s)
+    s = unicodedata.normalize("NFKD", (s or "").lower().replace("&", " and "))
+    s = "".join(c for c in s if not unicodedata.combining(c))    # Tábua == Tabua
+    return re.sub(r"[^0-9a-z]+", "", s)
 
 
 _EDITION = re.compile(r"\b(remaster(ed)?|deluxe|edition|expanded|anniversary|version|bonus|"
@@ -64,6 +66,7 @@ def norm_album(s):
     s = (s or "").lower()
     s = re.sub(r"[\(\[].*?[\)\]]", " ", s)          # drop (Deluxe), [2009 Remaster]
     s = re.sub(r"\s-\s.*$", " ", s)                 # drop " - 2011 Remaster"
+    s = re.sub(r"\b(cd|disc|disk)\s*\d+\b", " ", s)    # "This Was Cd2" == "This Was"
     s = _EDITION.sub(" ", s)
     return norm(s)
 
@@ -238,7 +241,15 @@ def build_library():
         if song["y"] and (not al["y"] or song["y"] < al["y"]):
             al["y"] = song["y"]
     for al in albums.values():
-        al["t"] = al.pop("_names").most_common(1)[0][0]
+        t = al.pop("_names").most_common(1)[0][0]
+        al["t"] = re.sub(r"\s*[\(\[]?\b(cd|disc|disk)\s*\d+\b[\)\]]?\s*$", "", t, flags=re.I) or t
+    for al in albums.values():                         # no artwork in Jellyfin: Deezer's cover
+        if not al["img"]:
+            al["img"] = "dz:" + up.quote(al["a"] + "|" + al["t"])
+    for sg in songs:                                   # no own image: use the album's cover
+        if not sg["img"]:
+            sg["img"] = albums[sg["alk"]]["img"]
+        sg["al"] = albums[sg["alk"]]["t"]
     data = {"songs": songs, "albums": sorted(albums.values(), key=lambda x: x["added"], reverse=True),
             "ts": int(time.time())}
     return data
@@ -439,6 +450,10 @@ def compute_discover():
             except Exception:
                 rel = []
         radio[k] = [norm(r["name"]) for r in rel if norm(r["name"]) in by_artist and norm(r["name"]) != k]
+    for k, rel in list(radio.items()):
+        for r in rel:
+            if k not in radio.setdefault(r, []):
+                radio[r].append(k)
     out = {"ts": int(time.time()), "rows": rows, "radio": radio,
            "top": [{"k": k, "name": names[k], "score": round(score[k], 2)} for k in seeds]}
     tmp = DISCOVER + ".tmp"
@@ -497,7 +512,7 @@ def process_wants():
     monitored + searched -> downloaded. Only that album, never the discography."""
     changed = False
     for w in state["wants"]:
-        if w["status"] in ("done", "not_found"):
+        if w["status"] in ("done", "not_found", "check"):
             continue
         try:
             a = find_lidarr_artist(w["artist"])
@@ -524,6 +539,14 @@ def process_wants():
                     w.update(status="done", done_ts=time.time()); changed = True
                     threading.Thread(target=lambda: (time.sleep(5), jf("/Library/Refresh", "POST")), daemon=True).start()
                 continue
+            if w["status"] in ("searching", "downloading") and w.get("searched") and time.time() - w["searched"] > 900:
+                try:
+                    q = lidarr("/queue?pageSize=200").get("records", [])
+                    if w.get("slsk") or not any(r.get("albumId") == match["id"] for r in q):
+                        changed |= slsk_step(w, match)
+                except Exception as e:
+                    log("slsk %s - %s: %s" % (w["artist"], w["album"], e))
+                continue
             if w["status"] != "searching" or time.time() - w.get("searched", 0) > 12 * 3600:
                 if not match.get("monitored"):
                     lidarr("/album/monitor", "PUT", {"albumIds": [match["id"]], "monitored": True})
@@ -537,6 +560,8 @@ def process_wants():
         q = lidarr("/queue?pageSize=100&includeAlbum=true").get("records", [])
         prog = {r.get("albumId"): r for r in q}
         for w in state["wants"]:
+            if w.get("slsk"):
+                continue
             r = prog.get(w.get("lidarr_album"))
             pct = None
             if r and r.get("size"):
@@ -548,6 +573,177 @@ def process_wants():
     if changed:
         with lock:
             save_state(state)
+
+
+# ---------------------------------------------------------------- Soulseek (slskd) fallback
+SLSKD = os.environ.get("SLSKD_URL", "http://gluetun:5030/api/v0")
+SLSKD_SECRET = os.environ.get("SLSKD_SECRET", "/secrets/slskd.json")
+SLSK_DIR_LIDARR = "/data/complete/slskd"      # where Lidarr sees slskd's finished downloads
+AUDIO = (".mp3", ".flac", ".m4a", ".ogg")
+SLSK_MAX_ACTIVE = 4
+_skey = [None]
+
+
+def slskd(path, method="GET", body=None, timeout=60):
+    if not _skey[0]:
+        _skey[0] = json.load(open(SLSKD_SECRET))["api_key"]
+    req = urllib.request.Request(SLSKD + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-API-Key": _skey[0], "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else None
+
+
+def _dirname(fn):
+    """Remote folder exactly as slskd reports it (Windows peers use backslashes)."""
+    sep = "\\" if "\\" in fn else "/"
+    return fn.rsplit(sep, 1)[0]
+
+
+def slsk_find(w, expected):
+    """Search Soulseek; return the best (user, directory, [files]) that is clearly this album."""
+    album_q = re.sub(r"[\(\[].*?[\)\]]", " ", w["album"])
+    q = re.sub(r"[^\w\s]", " ", "%s %s" % (w["artist"], album_q))
+    q = re.sub(r"\s+", " ", q).strip()
+    srch = slskd("/searches", "POST", {"searchText": q, "searchTimeout": 20000, "responseLimit": 300, "fileLimit": 20000})
+    for _ in range(40):
+        time.sleep(1.5)
+        if slskd("/searches/" + srch["id"]).get("isComplete"):
+            break
+    res = slskd("/searches/%s/responses" % srch["id"]) or []
+    try:
+        slskd("/searches/" + srch["id"], "DELETE")
+    except Exception:
+        pass
+    want_album, want_artist = norm_album(w["album"]), norm(w["artist"])
+    tried = {(t["user"], t["dir"]) for t in w.get("slsk_tried", [])}
+    best = None
+    for r in res:
+        folders = collections.defaultdict(list)
+        for f in r.get("files", []):
+            if f["filename"].lower().endswith(AUDIO):
+                folders[_dirname(f["filename"])].append(f)
+        for d, files in folders.items():
+            if (r["username"], d) in tried:
+                continue
+            dn = norm(d)
+            leaf = norm(d.replace("\\", "/").rsplit("/", 1)[-1])
+            if want_album and want_album not in dn:
+                continue
+            if want_album == want_artist and want_album not in leaf.replace(want_artist, "", 1) and leaf != want_album:
+                continue    # self-titled album: the folder itself must be named after it
+            n = len(files)
+            if expected and not (max(3, expected * 0.75) <= n <= expected * 1.5 + 2):
+                continue
+            if not expected and n < 4:
+                continue
+            flac = all(f["filename"].lower().endswith(".flac") for f in files)
+            rates = [f.get("bitRate") or 0 for f in files if not f["filename"].lower().endswith(".flac")]
+            if not flac and rates and min(rates) and min(rates) < 192:
+                continue
+            score = 0
+            score += 6 if not flac and rates and min(rates) >= 300 else 4 if not flac and rates and min(rates) >= 240 else 3 if flac else 1
+            score += 4 if r.get("hasFreeUploadSlot") else -min(r.get("queueLength", 0), 50) / 10
+            score += min((r.get("uploadSpeed") or 0) / 2e6, 3)
+            score += 2 if want_artist in dn else 0
+            score += 2 if want_album and want_album in leaf else 0
+            score -= 3 if re.search(r"live|ao vivo|remix|karaoke", d, re.I) and not re.search(r"live|vivo", w["album"], re.I) else 0
+            if not best or score > best[0]:
+                best = (score, r["username"], d, files)
+    return best, len(res)
+
+
+def lidarr_manual_import(path, album_id):
+    """Import a downloaded folder into Lidarr, only files it matched to this album with no rejections.
+    Returns (imported, total)."""
+    items = lidarr("/manualimport?folder=" + up.quote(path) + "&filterExistingFiles=true") or []
+    good = [x for x in items if (x.get("album") or {}).get("id") == album_id and x.get("tracks")
+            and not x.get("rejections")]
+    if not items or len(good) < max(1, int(len(items) * 0.75)):
+        return 0, len(items)
+    files = [{"path": x["path"], "artistId": x["artist"]["id"], "albumId": album_id,
+              "albumReleaseId": x.get("albumReleaseId") or (x.get("release") or {}).get("id"),
+              "trackIds": [t["id"] for t in x["tracks"]], "quality": x["quality"],
+              "indexerFlags": 0, "disableReleaseSwitching": False} for x in good]
+    lidarr("/command", "POST", {"name": "ManualImport", "files": files, "importMode": "move",
+                                "replaceExistingFiles": False})
+    return len(good), len(items)
+
+
+def slsk_step(w, match):
+    """Advance one request on Soulseek. Returns True if the want changed."""
+    now = time.time()
+    job = w.get("slsk")
+    if not job:
+        active = sum(1 for x in state["wants"] if x.get("slsk") and x["status"] == "downloading"
+                     and not x["slsk"].get("imported"))
+        if active >= SLSK_MAX_ACTIVE or len(w.get("slsk_tried", [])) >= 3:
+            if len(w.get("slsk_tried", [])) >= 3 and w["status"] != "not_found":
+                w.update(status="not_found", note="No working source on torrents or Soulseek (3 tries)")
+                return True
+            return False
+        if now - w.get("slsk_searched", 0) < 6 * 3600 and w.get("slsk_searched"):
+            return False
+        expected = (match.get("statistics") or {}).get("totalTrackCount") or 0
+        w["slsk_searched"] = now
+        best, nres = slsk_find(w, expected)
+        if not best:
+            w["note"] = "Not on Soulseek yet (%d people answered); retrying in 6 h" % nres
+            log("slsk: nothing for %s - %s (%d responses)" % (w["artist"], w["album"], nres))
+            return True
+        _, user, d, files = best
+        slskd("/transfers/downloads/" + up.quote(user), "POST",
+              [{"filename": f["filename"], "size": f["size"]} for f in files])
+        w.update(status="downloading", note="", slsk={"user": user, "dir": d, "n": len(files), "ts": now,
+                                                      "bytes": sum(f["size"] for f in files), "last": now, "done_b": 0})
+        log("slsk: %s - %s <- %s (%d files) %s" % (w["artist"], w["album"], user, len(files), d[-60:]))
+        return True
+    # follow an active download
+    try:
+        tr = slskd("/transfers/downloads/" + up.quote(job["user"]))
+    except urllib.error.HTTPError:
+        tr = {}
+    files = [f for dd in (tr or {}).get("directories", []) if dd["directory"] == job["dir"] for f in dd.get("files", [])]
+    done_b = sum(f.get("bytesTransferred", 0) for f in files)
+    ok = [f for f in files if f.get("state", "").startswith("Completed, Succeeded")]
+    bad = [f for f in files if f.get("state", "").startswith("Completed") and not f["state"].endswith("Succeeded")]
+    if done_b > job.get("done_b", 0):
+        job["done_b"], job["last"] = done_b, now
+    w["progress"] = int(100 * done_b / job["bytes"]) if job.get("bytes") else None
+    if (files and len(ok) == len(files) and not job.get("imported")) or (job.get("imported") and not job.get("mi")):
+        leaf = job["dir"].replace("\\", "/").rsplit("/", 1)[-1]
+        lpath = SLSK_DIR_LIDARR + "/" + leaf
+        n, total = lidarr_manual_import(lpath, match["id"])
+        job.update(imported=now, path=lpath, mi=True)
+        if n:
+            w["note"] = "Downloaded, adding to your library"
+            log("slsk: importing %d/%d files of %s - %s from %s" % (n, total, w["artist"], w["album"], lpath))
+        else:   # wrong or incomplete album: treat like a failed source and try the next one
+            w.setdefault("slsk_tried", []).append({"user": job["user"], "dir": job["dir"], "why": "wrong files"})
+            w.pop("slsk", None); w.update(status="searching", slsk_searched=0, progress=None,
+                                          note="Last download wasn't the right album, trying another source")
+            log("slsk: %s - %s: files didn't match the album (%d), trying another source" % (w["artist"], w["album"], total))
+        return True
+    if job.get("imported"):
+        if now - job["imported"] > 1200 and w["status"] != "done":
+            w["note"] = "Downloaded, but Lidarr couldn't match the files (in complete/slskd)"
+            w["status"] = "check"
+            return True
+        return False
+    stalled = now - job.get("last", job["ts"]) > 1800
+    if bad or stalled or (not files and now - job["ts"] > 600):
+        for f in files:
+            try:
+                slskd("/transfers/downloads/%s/%s?remove=true" % (up.quote(job["user"]), f["id"]), "DELETE")
+            except Exception:
+                pass
+        w.setdefault("slsk_tried", []).append({"user": job["user"], "dir": job["dir"],
+                                               "why": "failed" if bad else "stalled"})
+        w.pop("slsk", None); w["slsk_searched"] = 0; w["status"] = "searching"; w["progress"] = None
+        log("slsk: %s - %s from %s %s, trying another source" % (w["artist"], w["album"], job["user"], "failed" if bad else "stalled"))
+        return True
+    return False
 
 
 def wants_loop():
@@ -698,6 +894,33 @@ class H(BaseHTTPRequestHandler):
             if not hit[1]:
                 return self.send(404, {"error": "no preview"})
             return self.send(302, b"", "text/plain", {"Location": hit[1], "Cache-Control": "no-store"})
+        if p == "/dzcover":
+            a, _, al = q.get("q", "").partition("|")
+            key = "cover|" + norm(a) + "|" + norm_album(al)
+            if key not in _artpic:
+                url = ""
+                plain = re.sub(r"[\(\[].*?[\)\]]", "", al).strip()
+                for qq in ('artist:"%s" album:"%s"' % (a, plain), "%s %s" % (a, plain)):
+                    try:
+                        for x in (dz("/search/album?q=" + up.quote(qq)).get("data") or [])[:25]:
+                            if norm(x["artist"]["name"]) == norm(a) and norm_album(x["title"]) == norm_album(al):
+                                url = x.get("cover_xl") or x.get("cover_big") or ""; break
+                    except Exception:
+                        pass
+                    if url:
+                        break
+                if not url:     # last resort: any album of the artist whose title starts the same
+                    try:
+                        ar = dz_artist(a)
+                        for x in (dz("/artist/%d/albums?limit=150" % ar["id"]).get("data") or []) if ar else []:
+                            if norm_album(x["title"]).startswith(norm_album(al)):
+                                url = x.get("cover_xl") or x.get("cover_big") or ""; break
+                    except Exception:
+                        pass
+                _artpic[key] = url
+            if not _artpic[key]:
+                return self.send(404, b"", "text/plain")
+            return self.send(302, b"", "text/plain", {"Location": _artpic[key], "Cache-Control": "public, max-age=86400"})
         if p == "/artpic":
             name = q.get("name", "")
             k = norm(name)
