@@ -145,3 +145,19 @@ Jellyfin's `HardwareDecodingCodecs` listed only `h264` and `vc1`. **HEVC was bei
 - Jellyfin transcode logs: `/config/log/FFmpeg.Transcode-*.log`. Look at `speed=`; under 1.0× will stall.
 - `tc -s qdisc show dev enp3s0`: pacing stats.
 - Before/after latency test: pull a big file at full speed while pinging; compare p50/p90/max.
+
+## Keeping downloads healthy without babysitting
+
+`code/ops/download_doctor.py` runs every 15 minutes (cron) and does what was done by hand on 16 Dec:
+
+| Problem | Automatic fix |
+|---|---|
+| Finished download blocked: "matched by ID, Manual Import required" | imports it when Radarr/Sonarr identified every file; else emails you |
+| Queue entry for a movie already in the library | clears the entry |
+| Failed download, or no progress for 6 h (dead torrent) | blocklists that release, so Radarr/Sonarr grab another |
+| Approved request with nothing downloading after 2 h | searches again (at most every 12 h); emails if nothing after 3 days |
+| Request became available | emails **"Ready to watch: …"** |
+| VPN/qBittorrent disconnected, port not forwarded > 1 h, search sites disabled, disk low | one email per problem per day |
+
+> **Lesson:** automate the checks you find yourself doing by hand, but give the automation limits (max actions per run, dry-run mode, a lock) and make it report what it did.
+

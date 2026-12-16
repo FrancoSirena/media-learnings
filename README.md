@@ -24,6 +24,7 @@ All custom code lives in [`code/`](code/) — redacted of secrets:
 | `code/byparr-proxy/*` | Cloudflare-solving indexer proxy (1337x) |
 | `code/ops/playback_guard.py` | throttles qBittorrent while anyone watches (systemd service) |
 | `code/ops/prewarm_subs.py` | nightly subtitle pre-extraction so play starts instantly |
+| `code/ops/download_doctor.py` | every 15 min: fixes stuck imports/stalled downloads, re-searches requests, emails "ready to watch" + health alerts |
 | `code/ops/tvwatch.py` | debug logger: TV ping + server Mbit/s + playback position |
 | `code/ops/CHANGELOG-server.md` | every server change with evidence and rollback |
 | `code/watchdog.sh` | health-check + two-strike restart of Jellyfin / recs-web |

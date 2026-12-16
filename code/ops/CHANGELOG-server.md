@@ -66,3 +66,9 @@ Change:
 Verified: all five services + qBittorrent exit via VPN; indexer tests 6/6 OK; search "dune prophecy" 220 results (80 from 1337x) = same as baseline, 62s vs 110s; Sonarr/Radarr testall OK.
 Kill-switch test: `ip link set tun0 down` in gluetun -> prowlarr/byparr/qbittorrent had NO internet (no fallback to home IP); Gluetun self-healed in ~20s; port forwarding got a new port, port-sync.sh (cron */5) applies it.
 Rollback: docker-compose.yml.bak-before-vpn-search-2026-12-16 + `docker compose up -d`; Prowlarr URLs back to http://byparr-proxy:8888 and http://flaresolverr:8191/; qbit prefs in ops/qbit-prefs.bak-2026-12-16.json.
+
+## 2026-12-16: download doctor (ops/download_doctor.py, cron every 15 min)
+Why: problems found by hand today - Radarr imports blocked ("matched by ID, Manual Import required"), stale queue entries, requests (One Piece) that sat with nothing downloading - would otherwise wait for someone to look.
+What it does: imports blocked downloads when Radarr/Sonarr identified every file; clears stale entries; blocklists failed downloads or ones with no progress for 6h so Radarr/Sonarr grab another release; re-searches approved Seerr requests with nothing downloading after 2h (max every 12h); emails "Ready to watch: X" when a request becomes available; emails once per 24h about VPN/qBittorrent disconnected or firewalled >1h, Prowlarr indexers disabled, low disk (<25 GB system, <150 GB media). Max 10 actions per run, lock against overlap, `--dry-run`, thresholds overridable via DOCTOR_* env vars for testing.
+Verified: dry runs with forced thresholds flagged the 3 real requests with nothing downloading (Harry Potter, Frisco King, Digger) and correctly left the progressing One Piece download alone; test email delivered via notify.py.
+Rollback: remove the download_doctor line from `crontab -e`.
