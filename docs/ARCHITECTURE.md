@@ -277,6 +277,9 @@ Internal service names resolve over the Docker network: `radarr`, `sonarr`, `lid
 - A host sysctl (BBR) does not apply inside a container's network namespace → set `sysctls:` in compose.
 - The Samsung TV's Wi-Fi tops out ~35–45 Mbit/s; direct play has no adaptive bitrate → cap 4K grabs at ~20 Mbit/s (Radarr 150 MB/min).
 - Bazarr counts embedded PGS (image) subs as "English present" → enable "ignore PGS/VobSub" so a text `.srt` is fetched.
+- Each embedded **image** subtitle track (PGS/DVD) costs a full-file read when selected; Jellyfin may auto-select forced/default ones → Smart subtitle mode + prewarm the auto-selected image track. 66 GB files hit Jellyfin's 30-min extraction timeout.
+- Re-encoding HDR without tone mapping looks grey → enable **VPP** tone mapping (OpenCL isn't in the linuxserver image without a mod).
+- Resume points are only saved after `MinResumePct` (default 5%) → lowered to 1%.
 - Full story: [PLAYBACK-STABILITY.md](PLAYBACK-STABILITY.md).
 
 ---

@@ -110,6 +110,18 @@ Jellyfin's `HardwareDecodingCodecs` listed only `h264` and `vc1`. **HEVC was bei
   - **Fix:** Bazarr `ignore_pgs_subs` and `ignore_vobsub_subs` turned on; English `.srt` downloaded for Oppenheimer, Home Alone 2, Spider-Verse, Spirited Away and The Godfather.
 
   > **Lesson:** a subtitle track "existing" isn't the same as the TV app being able to show it. Text formats (SRT) are safe everywhere; image formats (PGS/VobSub) are not.
+- **Image subtitles still caused full-file reads at play time:**
+  - Selecting Oppenheimer's PGS track made Moonfin request `Stream.pgssub`. Jellyfin read the whole 66 GB file for it, competing with playback, then hit its **30-minute extraction timeout** and saved nothing.
+  - Unlike text tracks (one read extracts all of them), **each image track is a separate full read**.
+  - A `PlaybackInfo` survey found 6 *Dune: Prophecy* episodes where Jellyfin **automatically** turned on a "Forced – Czech – PGSSUB" track at play.
+  - **Fix:**
+    - The user's subtitle mode is now **Smart** with English audio and subtitle preference. Subtitles switch on by themselves only when the audio isn't English, so the Czech track isn't chosen.
+    - The nightly prewarm also pre-extracts whichever image track Jellyfin would still auto-select: The Godfather's forced English (Italian dialogue) and Interstellar's default English.
+- **HDR looked grey when re-encoded:**
+  - Michael (Dolby Vision / HDR10) re-encoded without tone mapping came out flat and grey.
+  - OpenCL tone mapping isn't available in this container (`No such device`). Intel **VPP** tone mapping is.
+  - **Fix:** with VPP enabled, the chain is `scale_vaapi → procamp_vaapi → tonemap_vaapi` and the transcode runs at **2.72×**: free, because it happens on the video engine.
+- **"It restarted from the beginning":** Jellyfin only saves a resume point after `MinResumePct` (5%) of the runtime. 4:38 of a 129-minute film is 3.6%, so nothing was saved. Lowered to 1%.
 
 ## Ruled out by measurement
 

@@ -37,3 +37,15 @@ Rollback: recs/cleanup_report.py.bak-2026-12-16.
 Evidence: Oppenheimer's only English sub was an embedded PGS (Blu-ray picture) track. Bazarr counted it as "English present" so never fetched an .srt; Moonfin doesn't list PGS (or would force a burn-in transcode). Same for Home Alone 2, Spider-Verse, Spirited Away, The Godfather.
 Change: Bazarr settings ignore_pgs_subs and ignore_vobsub_subs = true; rescanned + fetched English .srt for those 5 movies (Oppenheimer: IMAX BluRay release from subdl, score 90).
 Rollback: ops/bazarr-config.yaml.bak-2026-12-16, or Bazarr > Settings > Subtitles > untick "Ignore Embedded PGS/VobSub".
+
+## 2026-12-16: HDR tone mapping (Intel VPP/VAAPI) + resume threshold
+Evidence: Michael (Dolby Vision P7 / HDR10 base) re-encoded to 1440p looked grey: tone mapping was off. OpenCL tone mapping is unavailable in this container ("No such device"), VPP works. Live after enabling: tonemap_vaapi in the filter chain, transcode speed 2.72x.
+Change: EnableVppTonemapping = true (Dashboard > Playback > Transcoding). MinResumePct 5 -> 1 (Michael stopped at 4:38 = 3.6% of 128.7 min, so Jellyfin did not save a resume point).
+Rollback: untick "Enable VPP Tone mapping"; set "Minimum resume percentage" back to 5 (Dashboard > Playback > Resume).
+Note: picking an embedded PGS (image) subtitle makes Jellyfin read the whole file to extract it; for Oppenheimer (66 GB) it hit Jellyfin's 30-minute extraction timeout and failed. Use the external SRT tracks.
+
+## 2026-12-16: no full-file subtitle reads at play time, including image (PGS/DVD) subs
+Evidence: Moonfin requested Stream.pgssub for Oppenheimer's PGS track -> Jellyfin read the whole 66 GB file and hit its 30-min timeout. Survey via PlaybackInfo: with SubtitleMode=Default, 6 Dune: Prophecy episodes auto-selected a "Forced - Czech - PGSSUB" track on play.
+Change 1: user danico SubtitleMode Default -> Smart, AudioLanguagePreference/SubtitleLanguagePreference = eng (subs auto-on only when audio isn't English; Czech forced track no longer chosen). Remaining image auto-selects: The Godfather (forced English DVDSUB for Italian dialogue) and Interstellar (default English PGS, already cached).
+Change 2: ops/prewarm_subs.py also pre-extracts the image track Jellyfin would auto-select (DefaultSubtitleStreamIndex from PlaybackInfo), requested as Stream.<codec> like Moonfin does. `--dry-run` lists what it would do.
+Rollback: user config backup ops/jellyfin-user-config.bak-2026-12-16.json (POST to /Users/{id}/Configuration) or Moonfin/Jellyfin subtitle settings; prewarm_subs.py.bak-2026-12-16.

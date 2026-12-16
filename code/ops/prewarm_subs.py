@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-extract embedded text subtitles so playback never triggers a full-file read.
+"""Pre-extract embedded text subtitles (and any image subtitle Jellyfin auto-selects) so playback never triggers a full-file read.
 
 Jellyfin extracts ALL embedded text subtitle tracks of a file (one full read of the file)
 the first time a client asks for any of them. On the USB drive that took 1-9 minutes and
@@ -22,25 +22,51 @@ def someone_watching():
     except Exception:
         return False
 
+IMAGE = {"pgssub", "dvdsub", "dvbsub", "hdmv_pgs_subtitle"}
+
+def post(path, timeout=60):
+    req = urllib.request.Request(BASE + path, data=b"{}", headers={**H, "Content-Type": "application/json"}, method="POST")
+    return urllib.request.urlopen(req, timeout=timeout)
+
+USER_ID = json.load(get("/Users"))[0]["Id"]
 items = json.load(get("/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=MediaSources"))["Items"]
 todo = []
 for it in items:
     for ms in it.get("MediaSources", [])[:1]:
+        gid = ms["Id"]; dashed = f"{gid[:8]}-{gid[8:12]}-{gid[12:16]}-{gid[16:20]}-{gid[20:]}"
+        cdir = os.path.join(CACHE, gid[:2], dashed)
+        label = (it.get("SeriesName") or it["Name"], it["Name"])
+        # 1) text tracks: one request extracts all embedded text tracks of the file
         subs = [s for s in ms.get("MediaStreams", []) if s["Type"] == "Subtitle" and not s.get("IsExternal")
                 and (s.get("Codec") or "").lower() in TEXT]
-        if not subs: continue
-        gid = ms["Id"]; dashed = f"{gid[:8]}-{gid[8:12]}-{gid[12:16]}-{gid[16:20]}-{gid[20:]}"
-        if os.path.isdir(os.path.join(CACHE, gid[:2], dashed)): continue
-        todo.append((it.get("SeriesName") or it["Name"], it["Name"], it["Id"], gid, subs[0]["Index"]))
+        if subs and not os.path.isdir(cdir):
+            todo.append((*label, it["Id"], gid, subs[0]["Index"], "srt"))
+        # 2) image track (PGS/DVD) that Jellyfin would switch on by itself at play time
+        #    (forced/default flags). Each image track is a separate full-file read, so only that one.
+        if any((s.get("Codec") or "").lower() in IMAGE for s in ms.get("MediaStreams", [])):
+            try:
+                src = json.load(post(f"/Items/{it['Id']}/PlaybackInfo?UserId={USER_ID}"))["MediaSources"][0]
+            except Exception as e:
+                print("  PlaybackInfo failed", label, e); continue
+            d = src.get("DefaultSubtitleStreamIndex")
+            st = [s for s in src["MediaStreams"] if s["Index"] == d and not s.get("IsExternal")]
+            if st and (st[0].get("Codec") or "").lower() in IMAGE:
+                codec = st[0]["Codec"].lower()
+                cached = os.path.isdir(cdir) and any(f.split(".")[0] == str(d) for f in os.listdir(cdir))
+                if not cached:
+                    todo.append((*label, it["Id"], gid, d, codec))
 print(time.strftime("%F %T"), f"{len(todo)} files need subtitle extraction", flush=True)
-deadline = time.time() + float(sys.argv[1]) * 3600 if len(sys.argv) > 1 else None
-for name, ep, iid, msid, idx in todo:
+if "--dry-run" in sys.argv:
+    for x in todo: print("  would extract", x[5], x[0], "/", x[1], "track", x[4])
+    sys.exit(0)
+deadline = time.time() + float(sys.argv[1]) * 3600 if len(sys.argv) > 1 and sys.argv[1] != "--dry-run" else None
+for name, ep, iid, msid, idx, fmt in todo:
     if deadline and time.time() > deadline: print("time budget reached, stopping"); break
     while someone_watching(): time.sleep(120)
     t = time.time()
     try:
-        get(f"/Videos/{iid}/{msid}/Subtitles/{idx}/0/Stream.srt", timeout=3600).read()
-        print(f"  ok  {time.time()-t:5.0f}s  {name} / {ep}", flush=True)
+        get(f"/Videos/{iid}/{msid}/Subtitles/{idx}/0/Stream.{fmt}", timeout=3600).read()
+        print(f"  ok  {time.time()-t:5.0f}s  {fmt:7s} {name} / {ep}", flush=True)
     except Exception as e:
         print(f"  ERR {name} / {ep}: {e}", flush=True)
 print(time.strftime("%F %T"), "done", flush=True)
