@@ -193,4 +193,7 @@ Root causes and measured fixes: [docs/PLAYBACK-STABILITY.md](docs/PLAYBACK-STABI
 - **Jellyfin → Playback → Transcoding:** hardware decoding must include **HEVC, VP9, AV1**.
 - **Radarr 2160p size cap:** 150 MB/min (≈ 20 Mbit/s).
 - **Bazarr:** "Ignore embedded PGS/VobSub" on, so TVs get text `.srt` subtitles.
+- **Jellyfin → Playback → Transcoding:** "Enable VPP Tone mapping" on (otherwise re-encoded HDR looks grey).
+- **Jellyfin user → Subtitles:** mode **Smart**, language English; pick external **SUBRIP** tracks, not PGSSUB/DVDSUB.
+- **Jellyfin → Playback → Resume:** minimum resume percentage 1%.
 - **Server changelog + rollbacks:** `~/streamnico/ops/README.md`.
