@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Music">
+<meta name="theme-color" content="#0b0b0f">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<title>Music</title>
+</head>
+<body>
+<main id="view" aria-live="polite"></main>
+
+<div id="mini" hidden>
+  <div class="mini-prog"><i></i></div>
+  <button class="mini-main" data-act="openNP" aria-label="Open player">
+    <img alt="">
+    <span class="mini-txt"><b></b><small></small></span>
+  </button>
+  <button class="ib" data-act="toggle" aria-label="Play or pause"></button>
+  <button class="ib" data-act="next" aria-label="Next"></button>
+</div>
+
+<nav id="tabs">
+  <a href="#/" data-tab="home"><span class="ic"></span>Home</a>
+  <a href="#/discover" data-tab="discover"><span class="ic"></span>Discover</a>
+  <a href="#/search" data-tab="search"><span class="ic"></span>Search</a>
+  <a href="#/library" data-tab="library"><span class="ic"></span>Library</a>
+</nav>
+
+<section id="np" aria-hidden="true"></section>
+<div id="sheet-bg" data-act="closeSheet"></div>
+<div id="sheet" role="dialog" aria-modal="true"></div>
+<div id="toast" role="status"></div>
+<audio id="audio" preload="auto"></audio>
+<script src="/app.js"></script>
+</body>
+</html>

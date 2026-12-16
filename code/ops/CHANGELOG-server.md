@@ -72,3 +72,25 @@ Why: problems found by hand today - Radarr imports blocked ("matched by ID, Manu
 What it does: imports blocked downloads when Radarr/Sonarr identified every file; clears stale entries; blocklists failed downloads or ones with no progress for 6h so Radarr/Sonarr grab another release; re-searches approved Seerr requests with nothing downloading after 2h (max every 12h); emails "Ready to watch: X" when a request becomes available; emails once per 24h about VPN/qBittorrent disconnected or firewalled >1h, Prowlarr indexers disabled, low disk (<25 GB system, <150 GB media). Max 10 actions per run, lock against overlap, `--dry-run`, thresholds overridable via DOCTOR_* env vars for testing.
 Verified: dry runs with forced thresholds flagged the 3 real requests with nothing downloading (Harry Potter, Frisco King, Digger) and correctly left the progressing One Piece download alone; test email delivered via notify.py.
 Rollback: remove the download_doctor line from `crontab -e`.
+
+## 2026-12-16: Seerr requests use "4K preferred"; "HD-1080p (no Remux)" profile removed
+Seerr default Radarr profile was "HD-1080p (no Remux)" (id 7) while 87/89 movies, recs.py and the nightly enforce job use "4K preferred" (id 8). Seerr default -> 8, the one movie on 7 moved to 8, profile 7 deleted. 4K size is still capped at ~20 Mbit/s by the quality definitions.
+Rollback: ops/seerr-settings.bak-2026-12-16.json; recreate the profile in Radarr > Settings > Profiles.
+Also moved to profile 8 before the delete: import list "TMDB Popular" and 7 (unmonitored) Radarr collections.
+
+## 2026-12-16: recs-web (music app) playback + rating fixes
+- Audio proxy dropped the query string, so `?static=true` never reached Jellyfin: every song was transcoded to AAC on the fly, with no seeking (Accept-Ranges: none). Now passes the full path: original MP3, HTTP 206 range requests work.
+- Proxy read the whole file before sending: a 67 MB song took 26 s to start. Now streams in 64 KB chunks: first byte < 0.03 s.
+- 👍/👎 sent the Radarr id (library) or 0 (suggestions/shows) instead of the TMDB id; ratings.json had "78" (= Fantastic 4, read as TMDB 78 Blade Runner) and "0". Buttons now send TMDB id / "tv:<tvdb>"; server ignores empty/0; "78" migrated to 617126, "0" dropped.
+Rollback: recs/recs_web.py.bak-2026-12-16, recs/ratings.json.bak-2026-12-16; `docker restart recs-web`.
+
+## 2026-12-16: new music app (music-app/, container `music`, :8091)
+Why: the old /music page in recs-web was one 982-line file; it didn't learn from listening (0 plays recorded), ➕ added whole discographies, the home showed 50 of 1160 songs, and albums/covers were wrong.
+What: separate service (python:3.12-slim, stdlib) + vanilla JS front end (music-app/static). Home (mixes, artist radio, top artists), Discover (Deezer related artists, 30 s previews, "albums from artists you love"), Search (library + online), Library (playlists incl. Liked songs, songs by genre, albums, artists, requests), full-screen player with queue/shuffle/repeat, lock-screen controls.
+Learning: every play/skip -> music-app-data/plays.jsonl (+ marked played in Jellyfin). Taste = plays (45-day half-life) + thumbs + Spotify snapshot fading with a 90-day half-life. Discover recomputes every 6 h or after 25 plays.
+Album requests: "Get" adds the artist to Lidarr with monitor=none, then monitors + searches only that album (background worker, every 60 s). Status in Library > Requests.
+Also: /music on :8090 now redirects to :8091; watchdog checks the music app; old playlists/ratings migrated.
+Library: Lidarr renameTracks=true, RenameFiles moved all 1160 files into Artist/Album (Year)/ (map: ops/music-rename-map-2026-12-16.json; naming backup ops/lidarr-naming.bak-2026-12-16.json). Jellyfin: 16 -> 97 albums, covers fixed.
+Lidarr profile 3 "Standard": Lossless allowed as least-preferred fallback (backup ops/lidarr-profile3.bak-2026-12-16.json).
+Brazilian albums: 80 single-album requests from the Spotify history. Finding: public indexers (1337x/TPB/Nyaa) have almost none of it (10/14 sampled albums: zero releases; rest 0 seeders).
+Rollback: docker compose stop music; remove the `music:` block (backup docker-compose.yml.bak-before-music-2026-12-16); recs_web.py.bak-2026-12-16; watchdog.sh.bak-2026-12-16.
