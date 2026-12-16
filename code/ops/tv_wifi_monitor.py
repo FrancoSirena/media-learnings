@@ -25,6 +25,7 @@ BAD_RTT_MS = 30.0
 BAD_LOSS = 0.10
 BAD_FOR = 6            # consecutive bad samples (= 1 minute) before alerting
 ALERT_EVERY = 2 * 3600
+TV_IP = "192.168.68.59"   # Jellyfin treats only this address as "remote" -> 15 Mbit/s cap
 
 TOKEN = re.search(r"([0-9a-f]{32})", open(HOME + "/ops/playback_guard.py").read()).group(1)
 
@@ -121,6 +122,17 @@ def main():
             bad_run, degraded, worst = 0, False, None
             continue
         ip, dev, title, method = sessions[0]
+        if "samsung" in dev.lower() and ip != TV_IP and st.get("ip_warned") != ip:
+            st["ip_warned"] = ip
+            json.dump(st, open(STATE, "w"))
+            log("TV is at %s, not %s: the 15 Mbit/s cap does not apply" % (ip, TV_IP))
+            try:
+                notify("Streamnico: the TV changed address",
+                       "The Samsung TV is now at %s instead of %s, so the server's 15 Mbit/s Wi-Fi cap no longer "
+                       "applies to it. Fix: reserve %s for the TV in the router, or update LocalNetworkSubnets "
+                       "(see ~/streamnico/ops/README.md)." % (ip, TV_IP, TV_IP))
+            except Exception as e:
+                log("email failed: %s" % e)
         avg, mx, loss = ping(ip)
         qd, qu = qbit_speed()
         bad = avg is None or avg > BAD_RTT_MS or loss > BAD_LOSS

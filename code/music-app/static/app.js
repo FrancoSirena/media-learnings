@@ -33,6 +33,8 @@ const I = {
   trash: '<svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/></svg>',
   dl: '<svg viewBox="0 0 24 24"><path d="M11 3h2v10l3.5-3.5 1.4 1.4L12 16.8l-5.9-5.9 1.4-1.4L11 13zM4 19h16v2H4z"/></svg>',
+  tv: '<svg viewBox="0 0 24 24"><path d="M3 5h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v9h16V7z"/></svg>',
+  yt: '<svg viewBox="0 0 24 24"><path d="M10 8.5v7l6-3.5z"/><path d="M12 4c5 0 8 .3 9 .6.9.3 1.5 1 1.7 2 .3 1.4.3 3.4.3 5.4s0 4-.3 5.4c-.2 1-.8 1.7-1.7 2-1 .3-4 .6-9 .6s-8-.3-9-.6c-.9-.3-1.5-1-1.7-2C1 16 1 14 1 12s0-4 .3-5.4c.2-1 .8-1.7 1.7-2C4 4.3 7 4 12 4z" fill-opacity=".25"/></svg>',
   note: '<svg viewBox="0 0 24 24"><path d="M9 3v12.3A4 4 0 1 0 11 19V7h8V3z"/></svg>',
 };
 const GENRE_COLORS = ['#ff8a3d', '#ff5f6d', '#a66cff', '#3d8bff', '#3ddc97', '#ffd23d', '#ff6fb5', '#2ec4d6', '#c0a16b', '#8bd346'];
@@ -505,6 +507,39 @@ V.genre = async (g) => {
     shelf('Artists', arts.map(n => artistCard(n)).join('')) + `<h2>Songs</h2>` + songRows(list, { from: g });
 };
 
+// ------------------------------------------------------------------ watch next (movies & shows)
+const TMDB = (p, w = 342) => p ? `https://image.tmdb.org/t/p/w${w}${p}` : '';
+const watchStatusChip = st => st === 'in library' ? `<span class="chip ok">${I.check.replace('<svg', '<svg style="width:16px;height:16px"')}On your TV</span>`
+  : st ? `<span class="chip">${esc(st === 'requested' ? 'Requested' : st)}</span>` : '';
+const posterCard = it => `<a class="card poster" href="#/title/${it.type}/${it.tmdb}">${cover(TMDB(it.poster), 'art')}<b>${esc(it.t)}</b><small>${it.y ? it.y + ' · ' : ''}★ ${it.vote}${it.type === 'tv' ? ' · Series' : ''}${it.status === 'in library' ? ' · On your TV' : it.status === 'requested' ? ' · Requested' : ''}</small>${it.why?.length ? `<small class="why">${esc('Like ' + it.why.slice(0, 2).join(' & '))}</small>` : ''}</a>`;
+V.watch = async () => {
+  const d = await api('/api/watch');
+  let h = `<h1>Watch next</h1><div class="sub" style="margin-top:-4px">From what you've liked (👍 or ♥ in Moonfin) and watched. “Get it” downloads it, then it shows up on the TV.</div>`;
+  if (!d.rows?.length) return h + `<div class="empty"><b>Working out your picks…</b>This takes a minute the first time.</div>`;
+  for (const r of d.rows) {
+    if (ownedOnly && r.id !== 'tonight') continue;
+    h += shelf(r.title, r.items.map(posterCard).join(''), null, r.sub);
+  }
+  h += `<div class="empty" style="padding-top:28px"><button class="btn" data-act="refreshWatch">Refresh picks</button><br><br><span class="dim">Based on ${(d.seeds || []).slice(0, 4).map(s => esc(s.name)).join(', ')}${(d.seeds || []).length > 4 ? ' and more' : ''}</span></div>`;
+  return h;
+};
+V.title = async (type, params, parts) => {
+  const tm = parts[2];
+  const x = await api(`/api/watch/item?type=${type}&tmdb=${tm}`);
+  const meta = [x.y, x.type === 'tv' ? (x.seasons ? x.seasons + ' season' + (x.seasons > 1 ? 's' : '') : 'Series') : (x.runtime ? Math.floor(x.runtime / 60) + 'h ' + (x.runtime % 60) + 'm' : ''), '★ ' + x.vote, ...(x.genres || [])].filter(Boolean).join(' · ');
+  let act;
+  if (x.status === 'in library') act = `<span class="chip ok">${I.check.replace('<svg', '<svg style="width:16px;height:16px"')}On your TV, open it in Moonfin</span>`;
+  else if (x.status) act = watchStatusChip(x.status);
+  else act = `<button class="btn pri" data-act="watchGet" data-type="${x.type}" data-tmdb="${x.tmdb}" data-name="${esc(x.t)}">${I.dl}Get it${x.type === 'tv' ? ' (season 1)' : ''}</button>`;
+  return topbar(x.t) + `<div class="hero tv">${cover(TMDB(x.backdrop, 1280) || TMDB(x.poster, 780), 'bg')}<div><h1>${esc(x.t)}</h1><div class="meta">${esc(meta)}</div></div></div>
+  <div class="actions" style="flex-wrap:wrap">${act}${x.trailer ? `<a class="btn" href="${esc(x.trailer)}" target="_blank" rel="noopener">${I.yt}Trailer</a>` : ''}<span class="grow"></span>
+    <button class="ib${x.rating > 0 ? ' act' : ''}" data-act="watchRate" data-type="${x.type}" data-tmdb="${x.tmdb}" data-name="${esc(x.t)}" data-v="1" aria-label="More like this">${I.thumbUp}</button>
+    <button class="ib${x.rating < 0 ? ' act' : ''}" data-act="watchRate" data-type="${x.type}" data-tmdb="${x.tmdb}" data-name="${esc(x.t)}" data-v="-1" aria-label="Not for me">${I.thumbDown}</button></div>
+  <p class="pad" style="color:var(--mu);line-height:1.5;margin:10px 0 0">${esc(x.overview)}</p>
+  ${x.cast?.length ? `<p class="pad dim" style="font-size:13px">With ${esc(x.cast.join(', '))}</p>` : ''}
+  ${x.type === 'tv' && !x.status ? '<p class="pad dim" style="font-size:13px">Only season 1 is downloaded. The next season comes automatically once you finish one, or right away if you give the show a 👍.</p>' : ''}`;
+};
+
 // ------------------------------------------------------------------ router
 const scrollPos = {};
 let renderSeq = 0;
@@ -514,15 +549,15 @@ async function route() {
   const [pathPart, qs] = hash.slice(1).split('?');
   const parts = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(qs || '');
-  const tab = { discover: 'discover', search: 'search', library: 'library', playlist: 'library' }[parts[0]] || (parts.length ? '' : 'home');
+  const tab = { discover: 'discover', search: 'search', library: 'library', playlist: 'library', watch: 'watch', title: 'watch' }[parts[0]] || (parts.length ? '' : 'home');
   const activeTab = tab || $('#tabs a.on')?.dataset.tab || 'home';
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === activeTab));
   const view = $('#view');
-  const fn = { '': V.home, discover: V.discover, search: V.search, library: V.library, album: V.album, artist: V.artist, dzalbum: V.dzalbum, playlist: V.playlist, genre: V.genre }[parts[0] || ''];
+  const fn = { '': V.home, discover: V.discover, search: V.search, library: V.library, album: V.album, artist: V.artist, dzalbum: V.dzalbum, playlist: V.playlist, genre: V.genre, watch: V.watch, title: V.title }[parts[0] || ''];
   if (!fn) { location.hash = '#/'; return; }
   if (!view.innerHTML || parts[0] !== view.dataset.p) view.innerHTML = `<div class="pad" style="padding-top:20px"><div class="sk" style="height:34px;width:60%;margin-bottom:22px"></div><div class="sk" style="height:150px;margin-bottom:14px"></div><div class="sk" style="height:60px;margin-bottom:8px"></div><div class="sk" style="height:60px"></div></div>`;
   try {
-    const html = await fn(parts[1] || '', params);
+    const html = await fn(parts[1] || '', params, parts);
     if (seq !== renderSeq) return;
     view.innerHTML = html; view.dataset.p = parts[0] || '';
   } catch (e) {
@@ -699,6 +734,21 @@ const A = {
     toast(nv > 0 ? 'Got it: more like this' : nv < 0 ? "Got it: you won't see them in Discover" : 'Rating cleared');
   },
   setOwned: el => { ownedOnly = el.dataset.v === '1'; localStorage.ownedOnly = ownedOnly ? '1' : '0'; route(); },
+  watchGet: async el => {
+    const d = el.dataset; el.disabled = true;
+    try { await api('/api/watch/request', { type: d.type, tmdb: +d.tmdb }); }
+    catch (e) { el.disabled = false; throw e; }
+    el.outerHTML = watchStatusChip('requested');
+    toast(`Getting “${d.name}”. You'll get an email when it's ready on the TV.`);
+  },
+  watchRate: async el => {
+    const d = el.dataset; const cur = el.classList.contains('act') ? 0 : +d.v;
+    await api('/api/watch/rate', { type: d.type, tmdb: +d.tmdb, name: d.name, v: cur });
+    $$('[data-act="watchRate"]').forEach(b => b.classList.toggle('act', +b.dataset.v === cur));
+    toast(cur > 0 ? 'Got it: more like this' : cur < 0 ? "Got it: we won't suggest it again" : 'Rating cleared');
+    if (cur < 0) setTimeout(() => history.back(), 700);
+  },
+  refreshWatch: async () => { await api('/api/watch?refresh=1'); toast('Refreshing picks, give it a minute'); },
   refreshDisc: async () => { await api('/api/discover?refresh=1'); toast('Refreshing suggestions, give it a minute'); },
 };
 document.addEventListener('click', e => {
@@ -709,7 +759,7 @@ document.addEventListener('click', e => {
   Promise.resolve(fn(el, e)).catch(err => toast('Something went wrong: ' + err.message));
 });
 $('#mini [data-act="next"]').innerHTML = I.next;
-$$('#tabs a').forEach(a => { a.querySelector('.ic').innerHTML = { home: I.home, discover: I.disc, search: I.search, library: I.lib }[a.dataset.tab]; });
+$$('#tabs a').forEach(a => { a.querySelector('.ic').innerHTML = { home: I.home, discover: I.disc, watch: I.tv, search: I.search, library: I.lib }[a.dataset.tab]; });
 // re-tapping the current tab scrolls to top
 $$('#tabs a').forEach(a => a.addEventListener('click', () => { if (location.hash === a.getAttribute('href')) window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 document.addEventListener('visibilitychange', async () => {

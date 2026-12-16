@@ -794,6 +794,183 @@ def wants_loop():
 _wake = threading.Event()
 
 
+# ---------------------------------------------------------------- watch next (movies & shows, via Seerr)
+SEERR = os.environ.get("SEERR_URL", "http://seerr:5055/api/v1")
+SEERR_SETTINGS = os.environ.get("SEERR_SETTINGS", "/secrets/seerr.json")
+_wkey = [None]
+_watch_cache = {"ts": 0, "data": None, "running": False}
+WATCH_FILE = os.path.join(DATA, "watch.json")
+SEERR_STATUS = {2: "requested", 3: "requested", 4: "partly in library", 5: "in library"}
+
+
+def seerr(path, method="GET", body=None):
+    if not _wkey[0]:
+        _wkey[0] = json.load(open(SEERR_SETTINGS))["main"]["apiKey"]
+    req = urllib.request.Request(SEERR + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Api-Key": _wkey[0], "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else None
+
+
+def watch_seeds():
+    """What you liked / watched in Jellyfin, as weighted TMDB seeds."""
+    uid, now, seeds = user_id(), time.time(), []
+
+    def age_w(ud):
+        d = ud.get("LastPlayedDate")
+        if not d:
+            return 0.6
+        try:
+            t = time.mktime(time.strptime(d[:19], "%Y-%m-%dT%H:%M:%S"))
+        except Exception:
+            return 0.6
+        return 0.5 ** ((now - t) / 86400 / 120)          # 4-month half-life
+
+    for it in jf("/Users/%s/Items?IncludeItemTypes=Movie&Recursive=true&Fields=ProviderIds,UserData&Limit=5000" % uid)["Items"]:
+        ud, tm = it.get("UserData") or {}, (it.get("ProviderIds") or {}).get("Tmdb")
+        if not tm:
+            continue
+        w = 0.0
+        if ud.get("Likes") or ud.get("IsFavorite"):
+            w += 3
+        if ud.get("Played"):
+            w += 1.5 * age_w(ud)
+        elif ud.get("PlaybackPositionTicks"):
+            w += 0.6
+        if w:
+            seeds.append({"type": "movie", "tmdb": int(tm), "name": it["Name"], "w": w,
+                          "liked": bool(ud.get("Likes") or ud.get("IsFavorite"))})
+    for it in jf("/Users/%s/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds,UserData,RecursiveItemCount&Limit=2000" % uid)["Items"]:
+        ud, tm = it.get("UserData") or {}, (it.get("ProviderIds") or {}).get("Tmdb")
+        if not tm:
+            continue
+        total = it.get("RecursiveItemCount") or 0
+        watched = max(0, total - (ud.get("UnplayedItemCount") or 0)) if total else 0
+        w = min(3.0, 0.4 + watched / 4) * age_w(ud) if watched else 0.0
+        if ud.get("Likes") or ud.get("IsFavorite"):
+            w += 3
+        if w:
+            seeds.append({"type": "tv", "tmdb": int(tm), "name": it["Name"], "w": w,
+                          "liked": bool(ud.get("Likes") or ud.get("IsFavorite"))})
+    for key, r in state.get("watch_ratings", {}).items():      # thumbs given in this app
+        if r["v"] > 0:
+            t, tm = key.split(":")
+            seeds.append({"type": t, "tmdb": int(tm), "name": r["name"], "w": 2.5, "liked": True})
+    seeds.sort(key=lambda s: -s["w"])
+    return seeds
+
+
+def compute_watch():
+    t0 = time.time()
+    seeds = watch_seeds()
+    nope = {k for k, r in state.get("watch_ratings", {}).items() if r["v"] < 0}
+    seed_keys = {"%s:%d" % (s["type"], s["tmdb"]) for s in seeds}
+    played = {"%s:%d" % (s["type"], s["tmdb"]) for s in seeds}
+    cand, why, by_seed = {}, collections.defaultdict(list), {}
+    score = collections.Counter()
+    for sd in seeds[:16]:
+        try:
+            res = seerr("/%s/%d/recommendations?page=1" % (sd["type"], sd["tmdb"])).get("results") or []
+        except Exception as e:
+            log("watch: recs for %s failed: %s" % (sd["name"], e))
+            continue
+        lst = []
+        for rank, x in enumerate(res[:20]):
+            if x.get("adult"):
+                continue
+            mt = x.get("mediaType") or sd["type"]
+            key = "%s:%d" % (mt, x["id"])
+            if key in seed_keys or key in nope or (x.get("voteCount") or 0) < 150 or (x.get("voteAverage") or 0) < 6.0:
+                continue
+            q = min(1.0, max(0.2, ((x.get("voteAverage") or 0) - 5.5) / 2.5))
+            score[key] += sd["w"] * (1 - rank / 25) * q
+            if sd["name"] not in why[key]:
+                why[key].append(sd["name"])
+            st = (x.get("mediaInfo") or {}).get("status")
+            cand[key] = {"key": key, "type": mt, "tmdb": x["id"], "t": x.get("title") or x.get("name"),
+                         "y": (x.get("releaseDate") or x.get("firstAirDate") or "")[:4],
+                         "vote": round(x.get("voteAverage") or 0, 1), "poster": x.get("posterPath") or "",
+                         "backdrop": x.get("backdropPath") or "", "overview": x.get("overview") or "",
+                         "status": SEERR_STATUS.get(st, "")}
+            lst.append(key)
+        by_seed[sd["name"]] = (sd, lst)
+    items = lambda keys: [dict(cand[k], why=why[k][:3], score=round(score[k], 2)) for k in keys]
+    ranked = [k for k, _ in score.most_common()]
+    rows = []
+    tonight = [k for k in ranked if cand[k]["status"] == "in library" and k not in played][:15]
+    if tonight:
+        rows.append({"id": "tonight", "title": "Ready to watch tonight", "sub": "Already on your TV, picked for you",
+                     "items": items(tonight)})
+    picks = [k for k in ranked if cand[k]["status"] not in ("in library",) and len(why[k]) >= 2][:15]
+    if picks:
+        rows.append({"id": "picks", "title": "Top picks for you", "sub": "Several things you loved point to these",
+                     "items": items(picks)})
+    used = set(tonight) | set(picks)
+    for sd in [s for s in seeds if s["name"] in by_seed][:8]:
+        keys = [k for k in by_seed[sd["name"]][1] if k not in used and cand[k]["status"] != "in library"][:12]
+        if len(keys) >= 4:
+            rows.append({"id": "because-%s-%d" % (sd["type"], sd["tmdb"]),
+                         "title": ("Because you liked " if sd["liked"] else "Because you watched ") + sd["name"],
+                         "items": items(keys)})
+            used |= set(keys[:6])
+    shows = [k for k in ranked if k.startswith("tv:") and cand[k]["status"] != "in library" and k not in used][:15]
+    if shows:
+        rows.append({"id": "shows", "title": "Shows for you", "items": items(shows)})
+    out = {"ts": int(time.time()), "rows": rows, "seeds": [{"name": s["name"], "w": round(s["w"], 2)} for s in seeds[:16]]}
+    json.dump(out, open(WATCH_FILE + ".tmp", "w"), ensure_ascii=False)
+    os.replace(WATCH_FILE + ".tmp", WATCH_FILE)
+    log("watch: %d rows from %d seeds in %.0fs (top seeds: %s)" % (len(rows), len(seeds), time.time() - t0,
+                                                                 [s["name"] for s in seeds[:5]]))
+    return out
+
+
+def watch(kick=False):
+    c = _watch_cache
+    if c["data"] is None:
+        try:
+            c["data"] = json.load(open(WATCH_FILE)); c["ts"] = c["data"].get("ts", 0)
+        except Exception:
+            pass
+    if (kick or c["data"] is None or time.time() - c["ts"] > 6 * 3600) and not c["running"]:
+        c["running"] = True
+
+        def run():
+            try:
+                c["data"] = compute_watch(); c["ts"] = time.time()
+            except Exception:
+                log("watch failed:", traceback.format_exc())
+            finally:
+                c["running"] = False
+        threading.Thread(target=run, daemon=True).start()
+    return c["data"] or {"rows": [], "pending": True}
+
+
+def watch_item(mt, tm):
+    x = seerr("/%s/%d" % ("movie" if mt == "movie" else "tv", tm))
+    vids = [v for v in x.get("relatedVideos") or [] if v.get("site") == "YouTube"]
+    vids.sort(key=lambda v: (v.get("type") != "Trailer", v.get("type") != "Teaser"))
+    st = (x.get("mediaInfo") or {}).get("status")
+    return {"type": mt, "tmdb": tm, "t": x.get("title") or x.get("name"),
+            "y": (x.get("releaseDate") or x.get("firstAirDate") or "")[:4],
+            "vote": round(x.get("voteAverage") or 0, 1), "poster": x.get("posterPath") or "",
+            "backdrop": x.get("backdropPath") or "", "overview": x.get("overview") or "",
+            "runtime": x.get("runtime") or (x.get("episodeRunTime") or [None])[0],
+            "seasons": x.get("numberOfSeasons"), "genres": [g["name"] for g in x.get("genres") or []][:3],
+            "cast": [c["name"] for c in (x.get("credits") or {}).get("cast", [])[:5]],
+            "trailer": ("https://www.youtube.com/watch?v=" + vids[0]["key"]) if vids else "",
+            "status": SEERR_STATUS.get(st, ""),
+            "rating": (state.get("watch_ratings", {}).get("%s:%d" % (mt, tm)) or {}).get("v", 0)}
+
+
+def watch_request(mt, tm):
+    body = {"mediaType": mt, "mediaId": tm}
+    if mt == "tv":
+        body["seasons"] = [1]     # the tracker fetches the next season once you finish one
+    return seerr("/request", "POST", body)
+
+
 # ---------------------------------------------------------------- icon
 def make_icon(W=512):
     # rounded amber square with a white note-ish play triangle
@@ -979,6 +1156,10 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, artist_info(q.get("name", ""), q.get("dz")))
         if p == "/api/dzalbum":
             return self.send(200, dz_album(int(q.get("id", "0"))))
+        if p == "/api/watch":
+            return self.send(200, watch(kick=q.get("refresh") == "1"))
+        if p == "/api/watch/item":
+            return self.send(200, watch_item(q.get("type", "movie"), int(q.get("tmdb", "0"))))
         if p == "/api/search":
             return self.send(200, online_search(q.get("q", "")))
         if p == "/api/state":
@@ -1054,6 +1235,30 @@ class H(BaseHTTPRequestHandler):
                                            "dz": b.get("dz"), "cover": b.get("cover", ""), "status": "new"})
                     save_state(state)
             _wake.set()
+            return self.send(200, {"ok": True})
+        if p == "/api/watch/request":
+            mt, tm = b.get("type"), int(b.get("tmdb", 0))
+            try:
+                watch_request(mt, tm)
+            except urllib.error.HTTPError as e:
+                return self.send(e.code, {"error": e.read().decode()[:300]})
+            for r in (_watch_cache.get("data") or {}).get("rows", []):
+                for it in r["items"]:
+                    if it["type"] == mt and it["tmdb"] == tm:
+                        it["status"] = "requested"
+            return self.send(200, {"ok": True})
+        if p == "/api/watch/rate":
+            key = "%s:%d" % (b.get("type"), int(b.get("tmdb", 0)))
+            with lock:
+                wr = state.setdefault("watch_ratings", {})
+                if int(b.get("v", 0)):
+                    wr[key] = {"name": b.get("name", ""), "v": int(b["v"])}
+                else:
+                    wr.pop(key, None)
+                save_state(state)
+            if int(b.get("v", 0)) < 0:       # hide it right away
+                for r in (_watch_cache.get("data") or {}).get("rows", []):
+                    r["items"] = [it for it in r["items"] if it["key"] != key]
             return self.send(200, {"ok": True})
         if p == "/api/want/remove":
             with lock:
@@ -1186,7 +1391,7 @@ if __name__ == "__main__":
     log("starting on :%d" % PORT)
     threading.Thread(target=wants_loop, daemon=True).start()
     try:
-        library(); discover()
+        library(); discover(); watch()
     except Exception:
         log("warmup:", traceback.format_exc())
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

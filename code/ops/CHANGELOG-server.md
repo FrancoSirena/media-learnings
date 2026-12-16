@@ -114,3 +114,14 @@ Why: 20:10 lag during Dune (1080p 16.8 Mbit/s DirectPlay) with the server idle: 
 What: while a video plays, every 10 s logs ping avg/max/loss to the playing device + server out Mbit/s, disk busy %, qBittorrent speed to ops/tv_wifi.log ("<< WIFI BAD" when avg > 30 ms or loss > 10%). After 1 min bad: email (max every 2 h) saying whether the server was calm. Logs recovery.
 Options not taken yet: TV bitrate cap via Jellyfin remote limit (costs quality always); light ~8 Mbit/s copies of heavy movies.
 Rollback: sudo systemctl disable --now streamnico-wifi-monitor.
+
+## 2026-12-16: 15 Mbit/s cap for the TV ("Netflix budget")
+Why: tv_wifi.log showed TV ping rising with the stream's own bursts (15-19 Mbit/s -> ~20 ms; 27-34 Mbit/s -> 50-60 ms) and 3.5 MB queued on the server: tonight the Wi-Fi to the TV tops out ~30 Mbit/s, Dune's peaks reach it.
+What: Jellyfin only limits "remote" clients. network LocalNetworkSubnets = 192.168.68.0/22 minus 192.168.68.59 (13 CIDRs) + 10/8, 172.16/12, 127/8; system RemoteClientBitrateLimit = 15000000. So the TV (and Tailscale clients) get max 15 Mbit/s; anything above is transcoded (QSV). Other LAN devices unchanged.
+Caveat: tied to the TV's IP; tv_wifi_monitor emails if the TV appears at another address. Reserve 192.168.68.59 in the router.
+Rollback: restore ops/jellyfin-network.xml.bak-2026-12-16 and set RemoteClientBitrateLimit 0 (backup ops/jellyfin-system.xml.bak-before-cap-2026-12-16), or via Dashboard > Networking / Playback.
+
+## 2026-12-16: Watch tab in the music app + hearts count as likes
+tracker.py: IsFavorite (heart) now treated like thumbs up (collections / all seasons). Backup recs/tracker.py.bak-2026-12-16.
+music app Watch tab (/#/watch): seeds = Jellyfin movies/shows you liked/hearted (w3), watched (1.5, 120-day half-life), partly watched, plus thumbs in the app. For the top 16 seeds asks Seerr /recommendations (TMDB), keeps vote>=6 & >=150 votes, scores by seed weight x rank x rating. Rows: Ready to watch tonight (already in library), Top picks (2+ seeds agree), Because you liked/watched X, Shows for you. Recomputed every 6 h -> music-app-data/watch.json. Get it = Seerr request (shows: season 1; tracker brings the next). Thumbs down hides it for good.
+compose: music mounts ./seerr/settings.json:/secrets/seerr.json:ro (API key). Backup docker-compose.yml.bak-before-watch-2026-12-16.

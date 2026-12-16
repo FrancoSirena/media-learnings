@@ -231,3 +231,10 @@ details.grp summary .ib svg{width:18px;height:18px}
 .peek-r small{display:block;color:#ffffffa0;font-size:12.5px}
 #np .np-art{min-height:0}
 #np .np-art img{width:auto;max-width:100%;max-height:min(42vh,420px)}
+
+/* watch next */
+.card.poster .art{height:auto;aspect-ratio:2/3;border-radius:8px}
+.card.poster small.why{color:var(--dim);margin-top:2px;-webkit-line-clamp:1}
+.hero.tv{min-height:300px}
+.hero.tv .bg{object-position:center 20%}
+.hero.tv h1{font-size:32px}
