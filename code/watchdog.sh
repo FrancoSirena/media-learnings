@@ -16,3 +16,5 @@ check() { # name url
 }
 check jellyfin http://127.0.0.1:8096/health
 check recs-web http://127.0.0.1:8090/
+check music http://127.0.0.1:8091/api/state
+check watch http://127.0.0.1:8092/api/health

@@ -125,3 +125,6 @@ Rollback: restore ops/jellyfin-network.xml.bak-2026-12-16 and set RemoteClientBi
 tracker.py: IsFavorite (heart) now treated like thumbs up (collections / all seasons). Backup recs/tracker.py.bak-2026-12-16.
 music app Watch tab (/#/watch): seeds = Jellyfin movies/shows you liked/hearted (w3), watched (1.5, 120-day half-life), partly watched, plus thumbs in the app. For the top 16 seeds asks Seerr /recommendations (TMDB), keeps vote>=6 & >=150 votes, scores by seed weight x rank x rating. Rows: Ready to watch tonight (already in library), Top picks (2+ seeds agree), Because you liked/watched X, Shows for you. Recomputed every 6 h -> music-app-data/watch.json. Get it = Seerr request (shows: season 1; tracker brings the next). Thumbs down hides it for good.
 compose: music mounts ./seerr/settings.json:/secrets/seerr.json:ro (API key). Backup docker-compose.yml.bak-before-watch-2026-12-16.
+
+## 2026-12-17: Watch moved out of the music app
+Watch next is now its own service (container watch, port 8092, code/watch-app). Music app is back to playing music only. Watchdog checks the new service.
