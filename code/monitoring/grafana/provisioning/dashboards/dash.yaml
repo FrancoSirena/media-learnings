@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - {name: streamnico, folder: Streamnico, type: file, allowUiUpdates: true, options: {path: /var/lib/grafana-dashboards}}

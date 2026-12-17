@@ -1,0 +1,5 @@
+[Unit]
+Description=Refresh name-labelled links to container logs (for the OpenTelemetry Collector)
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /home/franco_sirena/streamnico/monitoring/container_log_links.sh

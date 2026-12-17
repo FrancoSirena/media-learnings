@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh container log links every minute
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+[Install]
+WantedBy=timers.target

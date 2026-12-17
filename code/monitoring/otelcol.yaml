@@ -1,0 +1,100 @@
+# OpenTelemetry Collector for streamnico: host + container metrics -> Prometheus (OTLP),
+# container + ops logs -> Loki (OTLP). Runs with network_mode: host so host network counters are real.
+receivers:
+  host_metrics:
+    root_path: /hostfs
+    collection_interval: 15s
+    scrapers:
+      cpu: {}
+      load: {}
+      memory: {}
+      disk:
+        include: {match_type: strict, devices: [sda, nvme0n1, dm-0, dm-1]}   # USB Passport, SSD, root, /mnt/fast
+      filesystem:
+        include_mount_points: {match_type: strict, mount_points: ["/", "/mnt/media", "/mnt/fast"]}
+      network:
+        include: {match_type: strict, interfaces: [enp3s0, tailscale0]}
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    collection_interval: 15s
+  file_log/containers:
+    # /var/log/streamnico-containers/<name>.log -> symlinks kept fresh by container_log_links.sh
+    include: [/var/log/streamnico-containers/*.log]
+    include_file_name: true
+    start_at: beginning
+    storage: file_storage
+    operators:
+      - type: container
+        format: docker
+        add_metadata_from_filepath: false
+      - type: regex_parser
+        parse_from: attributes["log.file.name"]
+        regex: '^(?P<cname>.+)\.log$'
+      - type: move
+        from: attributes.cname
+        to: resource["container.name"]
+      - type: add
+        field: resource["service.name"]
+        value: EXPR(resource["container.name"])
+  file_log/ops:
+    include: [/streamnico/ops/*.log, /streamnico/recs/*.log]
+    include_file_name: true
+    start_at: beginning
+    storage: file_storage
+    operators:
+      - type: regex_parser
+        regex: '^(?P<ts>\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)'
+        on_error: send_quiet
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%Y-%m-%d %H:%M:%S'
+          location: Europe/Amsterdam
+      - type: remove
+        field: attributes.ts
+        if: 'attributes.ts != nil'
+      - type: copy
+        from: attributes["log.file.name"]
+        to: resource["service.name"]
+      - type: add
+        field: resource["container.name"]
+        value: ops
+
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+processors:
+  memory_limiter: {check_interval: 5s, limit_mib: 400}
+  resource/host:
+    attributes:
+      - {key: host.name, value: streamnico, action: upsert}
+
+exporters:
+  otlp_http/prometheus:
+    metrics_endpoint: http://127.0.0.1:9090/api/v1/otlp/v1/metrics
+    tls: {insecure: true}
+    sending_queue:
+      batch: {}
+  otlp_http/loki:
+    endpoint: http://127.0.0.1:3100/otlp
+    tls: {insecure: true}
+    sending_queue:
+      batch: {}
+
+service:
+  extensions: [file_storage, health_check]
+  pipelines:
+    metrics:
+      receivers: [host_metrics, docker_stats]
+      processors: [memory_limiter, resource/host]
+      exporters: [otlp_http/prometheus]
+    logs:
+      receivers: [file_log/containers, file_log/ops]
+      processors: [memory_limiter, resource/host]
+      exporters: [otlp_http/loki]
+  telemetry:
+    logs: {level: warn}
+    metrics: {level: none}   # host port 8888 is taken; we don't need collector self-metrics

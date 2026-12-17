@@ -18,3 +18,6 @@ check jellyfin http://127.0.0.1:8096/health
 check recs-web http://127.0.0.1:8090/
 check music http://127.0.0.1:8091/api/state
 check watch http://127.0.0.1:8092/api/health
+check grafana http://127.0.0.1:3001/api/health
+check prometheus http://127.0.0.1:9090/-/ready
+check loki http://127.0.0.1:3100/ready
