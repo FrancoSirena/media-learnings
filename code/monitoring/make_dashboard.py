@@ -93,6 +93,41 @@ ts("Disk space used %", [
    thresholds=[{"color": "transparent", "value": None}, {"color": "red", "value": 90}])
 y[0] += 8
 
+row("WD Passport (media disk): space")
+
+
+def du(field, rng="2h"):
+    # hourly line from ops/disk_usage.py, e.g. "passport used_gb=1228.8 free_gb=3481.4 movies_gb=888.6 ..."
+    return ('max(max_over_time({service_name="disk_usage.log"} | regexp `%s_gb=(?P<v>[0-9.]+)` | unwrap v [%s]))'
+            % (field, rng))
+
+
+stat("Free space", du("free", "3h"), "decgbytes", 0, w=6, ds=L, loki=True,
+     steps=[{"color": "red", "value": None}, {"color": "orange", "value": 250}, {"color": "green", "value": 500}],
+     desc="Measured every hour by ops/disk_usage.py.")
+stat("Used", du("used", "3h"), "decgbytes", 6, w=6, ds=L, loki=True)
+stat("Movies", du("movies", "3h"), "decgbytes", 12, w=4, ds=L, loki=True)
+stat("Shows", du("tv", "3h"), "decgbytes", 16, w=4, ds=L, loki=True)
+stat("Seeding only", du("seeding_only", "3h"), "decgbytes", 20, w=4, ds=L, loki=True,
+     desc="Finished downloads that are not in the library: space you would get back by deleting them.")
+for _p in panels[-5:]:
+    _p["fieldConfig"]["defaults"]["decimals"] = 1      # 3.5 TB, not 3 TB
+y[0] += 4
+p = ts("Space used by folder (GB)", [
+    {"expr": du("movies"), "legendFormat": "Movies", "queryType": "range"},
+    {"expr": du("tv"), "legendFormat": "Shows", "queryType": "range"},
+    {"expr": du("music"), "legendFormat": "Music", "queryType": "range"},
+    {"expr": du("seeding_only"), "legendFormat": "Seeding only (not in library)", "queryType": "range"},
+], "decgbytes", x=0, ds=L, stack=True,
+   desc="Movies and shows include the files you are still seeding (same file, linked in two places).")
+p["fieldConfig"]["defaults"]["custom"]["spanNulls"] = 3 * 3600 * 1000
+p = ts("Used vs free (GB)", [
+    {"expr": du("used"), "legendFormat": "Used", "queryType": "range"},
+    {"expr": du("free"), "legendFormat": "Free", "queryType": "range"},
+], "decgbytes", x=12, ds=L, stack=True)
+p["fieldConfig"]["defaults"]["custom"]["spanNulls"] = 3 * 3600 * 1000
+y[0] += 8
+
 row("Logs")
 panels.append({"type": "logs", "title": "Problems (all containers)", "datasource": L,
                "gridPos": {"x": 0, "y": y[0], "w": 24, "h": 10},

@@ -135,3 +135,6 @@ otelcol (contrib 0.167.0, host network): host_metrics (cpu, load, memory, disks 
 
 ## 2026-12-18: playback guard also stops unfinished downloads
 Found via Grafana: since in-progress downloads live on the SSD, a finishing torrent is copied to the Passport at ~70 MB/s (02:51 and 07:23: 2-3 min at 99% busy). The guard only throttled to 3 MB/s, so a download could finish mid-movie. Now while watching it also stops every unfinished torrent (seeding continues), keeps their hashes in ops/.guard_stopped.json and restarts them 5 min after playback ends. Backup ops/playback_guard.py.bak-2026-12-18.
+
+## 2026-12-18: Passport space in Grafana
+ops/disk_usage.py hourly -> ops/disk_usage.log -> Loki -> Grafana section "WD Passport (media disk): space".

@@ -839,11 +839,441 @@
   },
   {
    "type": "row",
-   "title": "Logs",
+   "title": "WD Passport (media disk): space",
    "collapsed": false,
    "gridPos": {
     "x": 0,
     "y": 39,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Free space",
+   "description": "Measured every hour by ops/disk_usage.py.",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "decimals": 1,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 250
+       },
+       {
+        "color": "green",
+        "value": 500
+       }
+      ]
+     }
+    }
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `free_gb=(?P<v>[0-9.]+)` | unwrap v [3h]))",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Used",
+   "description": "",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 40,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "decimals": 1,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    }
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `used_gb=(?P<v>[0-9.]+)` | unwrap v [3h]))",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Movies",
+   "description": "",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 40,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "decimals": 1,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    }
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `movies_gb=(?P<v>[0-9.]+)` | unwrap v [3h]))",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Shows",
+   "description": "",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 40,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "decimals": 1,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    }
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `tv_gb=(?P<v>[0-9.]+)` | unwrap v [3h]))",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Seeding only",
+   "description": "Finished downloads that are not in the library: space you would get back by deleting them.",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 40,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "decimals": 1,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    }
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `seeding_only_gb=(?P<v>[0-9.]+)` | unwrap v [3h]))",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Space used by folder (GB)",
+   "description": "Movies and shows include the files you are still seeding (same file, linked in two places).",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 44,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "min": 0,
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 12,
+      "showPoints": "never",
+      "spanNulls": 10800000,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `movies_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Movies",
+     "queryType": "range",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    },
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `tv_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Shows",
+     "queryType": "range",
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    },
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `music_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Music",
+     "queryType": "range",
+     "refId": "C",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    },
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `seeding_only_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Seeding only (not in library)",
+     "queryType": "range",
+     "refId": "D",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Used vs free (GB)",
+   "description": "",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 44,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decgbytes",
+     "min": 0,
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 12,
+      "showPoints": "never",
+      "spanNulls": 10800000,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `used_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Used",
+     "queryType": "range",
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    },
+    {
+     "expr": "max(max_over_time({service_name=\"disk_usage.log\"} | regexp `free_gb=(?P<v>[0-9.]+)` | unwrap v [2h]))",
+     "legendFormat": "Free",
+     "queryType": "range",
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Logs",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 52,
     "w": 24,
     "h": 1
    }
@@ -857,7 +1287,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 40,
+    "y": 53,
     "w": 24,
     "h": 10
    },
@@ -887,7 +1317,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 50,
+    "y": 63,
     "w": 24,
     "h": 10
    },
