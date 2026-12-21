@@ -172,3 +172,9 @@ Music app (music-app/server.py):
 - Soulseek query: repeated words removed ("Lô Borges Lô Borges"), retried without accents if 0 results.
 - Every AI call logged to music-app-data/ai_decisions.jsonl (prompt, answer, tokens). Key: ~/streamnico/.deepseek_key (600), mounted read-only (compose backup docker-compose.yml.bak-before-music-ai-2026-12-21).
 Open: Silo and Clayface have Italian flagged as the default audio track and Jellyfin's PlayDefaultAudioTrack=true; fixing the flags means editing files that are still seeding.
+
+## 2026-12-21: original-language audio track made the default (after seeding)
+Why: multi-language releases flag a dub as the default track (Silo: Italian default, English not; Castlevania S2: Portuguese; Frisco King: Italian; One Piece S1: French). Jellyfin user setting PlayDefaultAudioTrack=true, so the TV played the dub.
+What: ops/fix_default_audio.py, cron 03:15 UTC (04:15 Amsterdam), log ops/fix_default_audio.log. For MKV movie/episode files with 2+ audio tracks, a track in the title's original language (Radarr/Sonarr originalLanguage) and a different first default track: mkvpropedit sets flag-default on the original track only (header edit, size unchanged), then POST /Library/Media/Updated so Jellyfin re-reads it. Skips files still seeding (hardlinked inode belongs to a torrent not in stoppedUP/pausedUP); a torrent that finished seeding is removed from qBittorrent (files kept) before the edit. Never runs while someone watches; max 60 per run; --dry-run. Installed mkvtoolnix (apt).
+Dry run: 24 fixable now (Silo S2, Castlevania S2, Frisco King, Permafrost, Proxies), 23 waiting for seeding (Silo S1, One Piece S1, Iron Man, Ray Gunn, End of Oak Street, Avatar Aang). Test on Silo S02E01: flags flipped, Jellyfin showed eng default within a minute.
+Note: qBittorrent allows 3 active uploads and stops seeds at ratio 1 or 24 h; 121 torrents are queuedUP, so "after seeding" can take weeks for some.
