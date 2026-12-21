@@ -138,3 +138,21 @@ Found via Grafana: since in-progress downloads live on the SSD, a finishing torr
 
 ## 2026-12-18: Passport space in Grafana
 ops/disk_usage.py hourly -> ops/disk_usage.log -> Loki -> Grafana section "WD Passport (media disk): space".
+
+## 2026-12-21: Brazilian music: indexers tested, request worker fixed
+Question: are there good indexers for Brazilian music?
+Measured (22 Brazilian albums, classic MPB to recent): torrent indexers (TPB, LimeTorrents, 1337x) had seeded releases for 13/22, none for newer artists (BaianaSystem, Liniker, Anavitória, Tim Bernardes, Marília Mendonça...). Soulseek had 21/22, usually from 40-260 users. Tried adding Knaben + TorrentDownload: 0 extra albums, removed. Torrent Downloads, Uindex, NoNaMe Club, kickass: Cloudflare-blocked (not added). LimeTorrents can't sync to Lidarr (Lidarr's test needs RSS results in music categories; it has none).
+Conclusion: Soulseek is the right source; the failures were in the request worker, not the indexers.
+Real causes (state.json, 98 requests: 25 not_found, 16 stuck):
+- A torrent Lidarr downloaded but couldn't import (e.g. "78% vs 80% match", "missing tracks") stays in Lidarr's queue, and the worker skipped Soulseek while the album was in the queue: Clube da Esquina and Lô Borges stuck 5 days.
+- Artist chosen by name: "Rodríguez" matched a folk-rock band with 0 albums (stuck forever); Banda Eddie "no artist".
+- Metadata profile "Standard" lists only studio albums: compilations, EPs, live, soundtracks could never match (15 "Lidarr doesn't list this album").
+Fix (music-app/server.py, backup server.py.bak-2026-12-21, state backup music-app-data/state.json.bak-2026-12-21):
+- Artist from the album: Lidarr album lookup "artist album" -> MusicBrainz artist id; existing artist by id, else added by id (folder "Name (disambiguation)" if the name is taken). Falls back to the old name match.
+- New Lidarr metadata profile 3 "Requests (everything)": Album+EP; Studio, Compilation, Soundtrack, Live, Remix, Mixtape, Demo; Official only (backup ops/lidarr-metadataprofiles.bak-2026-12-21.json). If a requested album isn't listed after 15 min, the artist is switched to it and refreshed.
+- Followed artists (monitorNewItems=all): after widening, sweep_widened() un-monitors every newly listed album except requested ones, for 30 min. Verified: Sepultura 27, Novos Baianos 8, Nação Zumbi 3 un-monitored; nothing extra queued.
+- Queue items in importFailed/failed, or torrents stalled 3 h: one ManualImport try, else removed + blocklisted, then Soulseek.
+- Album choice prefers the exact MusicBrainz release, then plain studio album over compilation/single of the same name.
+Also: deleted Lidarr artist 1 (wrong Rodriguez, 0 files); re-queued 22+8 requests.
+Verified within 40 min: Clube da Esquina (21/21) and C.S.N.Z. imported, BaianaSystem imported, Banda Eddie x2 downloading, Rodríguez now Sixto Rodriguez, Sepultura/Novos Baianos compilations matched and searching.
+Not solvable automatically: MusicBrainz credits "Da Lama ao Caos" to Nação Zumbi (request said Chico Science); request it from Nação Zumbi.

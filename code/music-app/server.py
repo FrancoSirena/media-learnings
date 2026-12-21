@@ -507,6 +507,164 @@ def add_lidarr_artist(name):
     return lidarr("/artist", "POST", o)
 
 
+REQ_PROFILE_NAME = "Requests (everything)"   # Lidarr metadata profile: albums + EPs, incl. compilations/live/soundtracks
+_req_profile = [None]
+
+
+def req_profile_id():
+    if _req_profile[0] is None:
+        try:
+            _req_profile[0] = next((p["id"] for p in lidarr("/metadataprofile") if p["name"] == REQ_PROFILE_NAME),
+                                   METADATA_PROFILE)
+        except Exception:
+            return METADATA_PROFILE
+    return _req_profile[0]
+
+
+def album_candidates(w):
+    """Ask Lidarr (MusicBrainz) which release this request means. The artist comes from the album,
+    so 'Rodriguez - Cold Fact' finds Sixto Rodriguez (not another Rodriguez) and
+    'Chico Science - Da Lama ao Caos' finds 'Chico Science & Nação Zumbi'."""
+    target, wa = norm_album(w["album"]), norm(w["artist"])
+    out, seen = [], set()
+    for term in ("%s %s" % (w["artist"], w["album"]), w["album"]):
+        try:
+            res = lidarr("/album/lookup?term=" + up.quote(term)) or []
+        except Exception:
+            res = []
+        for r in res:
+            an = norm((r.get("artist") or {}).get("artistName"))
+            if not an or norm_album(r.get("title")) != target:
+                continue
+            if not (an == wa or (len(wa) >= 4 and (wa in an or an in wa))):
+                continue
+            if r["foreignAlbumId"] not in seen:
+                seen.add(r["foreignAlbumId"]); out.append(r)
+        if out:
+            break
+    out.sort(key=lambda r: (norm(r["artist"]["artistName"]) != wa, r.get("albumType") != "Album",
+                            bool(r.get("secondaryTypes"))))
+    return out
+
+
+def add_lidarr_artist_mb(fid):
+    res = lidarr("/artist/lookup?term=" + up.quote("lidarr:" + fid)) or []
+    if not res:
+        return None
+    o = dict(res[0])
+    o.update(rootFolderPath=MUSIC_ROOT, qualityProfileId=QUALITY_PROFILE, metadataProfileId=req_profile_id(),
+             monitored=True, monitorNewItems="none",
+             addOptions={"monitor": "none", "searchForMissingAlbums": False})
+    try:
+        return lidarr("/artist", "POST", o)
+    except urllib.error.HTTPError:
+        # another artist with the same name already owns the folder: use "Name (disambiguation)"
+        o["path"] = "%s/%s (%s)" % (MUSIC_ROOT, re.sub(r'[\\/:*?"<>|]', " ", o["artistName"]).strip(),
+                                    re.sub(r'[\\/:*?"<>|]', " ", o.get("disambiguation") or fid[:8]).strip()[:60])
+        o.pop("rootFolderPath", None)
+        return lidarr("/artist", "POST", o)
+
+
+def resolve_artist(w):
+    """The Lidarr artist for a request (added if needed). Returns (artist, just_added)."""
+    if w.get("lidarr_artist"):
+        try:
+            return lidarr("/artist/%d" % w["lidarr_artist"]), False
+        except urllib.error.HTTPError:
+            w.pop("lidarr_artist", None)
+    arts = lidarr("/artist") or []
+    cands = album_candidates(w)
+    a, added = None, False
+    for c in cands:
+        a = next((x for x in arts if x["foreignArtistId"] == c["artist"]["foreignArtistId"]), None)
+        if a:
+            break
+    if not a and cands:
+        a, added = add_lidarr_artist_mb(cands[0]["artist"]["foreignArtistId"]), True
+    if not a and not cands:
+        a = find_lidarr_artist(w["artist"])
+        if not a:
+            a, added = add_lidarr_artist(w["artist"]), True
+    if a:
+        w["lidarr_artist"] = a["id"]
+        if cands:
+            w["mb_album"] = cands[0]["foreignAlbumId"]
+    return a, added
+
+
+def pick_album(albums, w):
+    target = norm_album(w["album"])
+    rank = lambda x: (x.get("foreignAlbumId") != w.get("mb_album"), x.get("albumType") != "Album",
+                      bool(x.get("secondaryTypes")))
+    exact = sorted((x for x in albums if norm_album(x["title"]) == target), key=rank)
+    if exact:
+        return exact[0]
+    loose = sorted((x for x in albums if target and (target in norm_album(x["title"]) or norm_album(x["title"]) in target)
+                    and len(norm_album(x["title"])) > 3), key=rank)
+    return loose[0] if loose else None
+
+
+def queue_blocks_soulseek(w, match, q):
+    """True while Lidarr still has a live torrent for this album. A download Lidarr couldn't import,
+    or a torrent stuck with no progress for 3 h, is tried once by hand and otherwise removed
+    (and blocklisted) so the request moves on to Soulseek instead of waiting forever."""
+    live = False
+    for r in [r for r in q if r.get("albumId") == match["id"]]:
+        state_ = r.get("trackedDownloadState") or ""
+        age = time.time() - _iso_ts(r.get("added"))
+        dead = state_ in ("importFailed", "importBlocked", "failed", "failedPending") or \
+            (r.get("status") == "warning" and age > 3 * 3600 and (r.get("sizeleft") or 0) > 0)
+        if not dead:
+            live = True
+            continue
+        if state_ in ("importFailed", "importBlocked") and r.get("outputPath") and r["id"] not in w.get("mi_tried", []):
+            w.setdefault("mi_tried", []).append(r["id"])
+            n, total = lidarr_manual_import(r["outputPath"], match["id"])
+            log("torrent import retry %s - %s: %d/%d files matched" % (w["artist"], w["album"], n, total))
+            if n:
+                w["note"] = "Downloaded, adding to your library"
+                live = True
+                continue
+        why = "; ".join(m for s in r.get("statusMessages", []) for m in s.get("messages", []))[:120] or r.get("status")
+        try:
+            lidarr("/queue/%d?removeFromClient=true&blocklist=true" % r["id"], "DELETE")
+            log("removed stuck torrent for %s - %s (%s): %s" % (w["artist"], w["album"], state_, why))
+        except Exception as e:
+            log("couldn't remove queue item %s: %s" % (r["id"], e))
+            live = True
+    return live
+
+
+def sweep_widened():
+    """For 30 min after widening a followed artist: un-monitor every album the wider profile added,
+    except ones a request is using. Returns True if state changed."""
+    wa = state.get("widened_artists") or {}
+    if not wa:
+        return False
+    keep = {w.get("lidarr_album") for w in state["wants"]}
+    for aid, info in list(wa.items()):
+        try:
+            albums = lidarr("/album?artistId=%s" % aid) or []
+            new = [x["id"] for x in albums if x["id"] not in info["pre"] and x.get("monitored") and x["id"] not in keep]
+            if new:
+                lidarr("/album/monitor", "PUT", {"albumIds": new, "monitored": False})
+                log("widened artist %s: un-monitored %d newly listed albums" % (aid, len(new)))
+        except Exception as e:
+            log("sweep widened %s: %s" % (aid, e))
+            continue
+        if time.time() - info["ts"] > 1800:
+            wa.pop(aid)
+    return True
+
+
+def _iso_ts(s):
+    try:
+        import datetime
+        return datetime.datetime.fromisoformat((s or "").replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return time.time()
+
+
 _rescan_pending = [False]
 _watch = {"ts": 0, "on": False}
 
@@ -542,28 +700,48 @@ def music_rescan():
 def process_wants():
     """Move each album request forward: artist in Lidarr -> album matched ->
     monitored + searched -> downloaded. Only that album, never the discography."""
-    changed = False
+    changed = sweep_widened()
     for w in state["wants"]:
         if w["status"] in ("done", "not_found", "check"):
             continue
         try:
-            a = find_lidarr_artist(w["artist"])
+            had = w.get("lidarr_artist")
+            a, added = resolve_artist(w)
             if not a:
-                a = add_lidarr_artist(w["artist"])
-                if not a:
-                    w.update(status="not_found", note="Lidarr has no artist called %s" % w["artist"]); changed = True
-                    continue
+                w.update(status="not_found", note="Lidarr has no artist called %s" % w["artist"]); changed = True
+                continue
+            if added:
                 w.update(status="adding_artist", since=time.time()); changed = True
                 continue
+            changed |= not had
             albums = lidarr("/album?artistId=%d" % a["id"]) or []
-            target = norm_album(w["album"])
-            match = next((x for x in albums if norm_album(x["title"]) == target), None) or \
-                next((x for x in albums if target and (target in norm_album(x["title"]) or norm_album(x["title"]) in target)
-                      and len(norm_album(x["title"])) > 3), None)
+            match = pick_album(albums, w)
             if not match:
-                if not albums or time.time() - w.get("since", w["ts"]) < 900:
+                waited = time.time() - w.get("since", w["ts"])
+                if waited < 900:
                     continue        # Lidarr still loading the artist's albums
-                w.update(status="not_found", note="Lidarr doesn't list this album"); changed = True
+                if a.get("metadataProfileId") != req_profile_id() and not w.get("widened"):
+                    # let Lidarr list EPs, compilations, live albums, soundtracks too. For artists you follow
+                    # (monitorNewItems=all) the albums this adds are un-monitored again by sweep_widened(),
+                    # so it never grabs their whole back catalogue.
+                    if a.get("monitorNewItems") != "none":
+                        state.setdefault("widened_artists", {})[str(a["id"])] = {
+                            "ts": time.time(), "pre": [x["id"] for x in albums]}
+                    a["metadataProfileId"] = req_profile_id()
+                    lidarr("/artist/%d" % a["id"], "PUT", a)
+                    lidarr("/command", "POST", {"name": "RefreshArtist", "artistId": a["id"]})
+                    for o in state["wants"]:     # every request for this artist waits for the refresh
+                        if o.get("lidarr_artist") == a["id"] and o["status"] not in ("done",):
+                            o.update(widened=True, since=time.time())
+                    changed = True
+                    log("want %s - %s: widened %s to all release types" % (w["artist"], w["album"], a["artistName"]))
+                    continue
+                if not albums and not w.get("refreshed"):
+                    lidarr("/command", "POST", {"name": "RefreshArtist", "artistId": a["id"]})
+                    w.update(refreshed=True, since=time.time()); changed = True
+                    continue
+                w.update(status="not_found", note="Lidarr doesn't list this album" if albums
+                         else "Lidarr has no albums for %s" % a["artistName"]); changed = True
                 continue
             st = match.get("statistics") or {}
             if st.get("trackFileCount", 0) and st.get("percentOfTracks", 0) >= 90:
@@ -576,8 +754,10 @@ def process_wants():
                     continue    # no Soulseek downloads/imports while a video plays
                 try:
                     q = lidarr("/queue?pageSize=200").get("records", [])
-                    if w.get("slsk") or not any(r.get("albumId") == match["id"] for r in q):
+                    tries = len(w.get("mi_tried", []))
+                    if w.get("slsk") or not queue_blocks_soulseek(w, match, q):
                         changed |= slsk_step(w, match)
+                    changed |= len(w.get("mi_tried", [])) != tries
                 except Exception as e:
                     log("slsk %s - %s: %s" % (w["artist"], w["album"], e))
                 continue
