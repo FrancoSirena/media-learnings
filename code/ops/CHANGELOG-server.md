@@ -156,3 +156,19 @@ Fix (music-app/server.py, backup server.py.bak-2026-12-21, state backup music-ap
 Also: deleted Lidarr artist 1 (wrong Rodriguez, 0 files); re-queued 22+8 requests.
 Verified within 40 min: Clube da Esquina (21/21) and C.S.N.Z. imported, BaianaSystem imported, Banda Eddie x2 downloading, Rodríguez now Sixto Rodriguez, Sepultura/Novos Baianos compilations matched and searching.
 Not solvable automatically: MusicBrainz credits "Da Lama ao Caos" to Nação Zumbi (request said Chico Science); request it from Nação Zumbi.
+
+## 2026-12-21: music watchers (doctor + AI tie-breaker) and wrong-language guard
+Asked: the same watchers as for movies for music, fixing stuck torrents and finding better name matches; AI (DeepSeek) only if needed.
+Reality check: the movie watcher (download_doctor.py) is fully rule-based; it never renames, it re-searches. Same approach here, AI only as last resort.
+download_doctor.py (backup download_doctor.py.bak-2026-12-21):
+- Lidarr queue now handled too: download Lidarr couldn't import -> ManualImport if every file matched, else blocklist + search another release; failed/stalled 6h -> blocklist (same rules as movies). Dry run: would retry Kairos ("missing tracks").
+- 1b. Wrong audio language: newly imported (7 days) movie/episode files whose mediaInfo.audioLanguages has none of the title's original language -> blocklist the release (history/failed), delete file, search again, email. "und"/untagged never triggers. Full-library dry run: 0 hits (Grifters already fixed).
+Grifters (Brazilian, Netflix): release "Grifters S01 1080p NF WEB DL HE AAC5 1 H 265 HEVC" had no language tag, so Sonarr assumed Portuguese; content was the Czech dub "Podvodníci" (audio cze only). Marked failed (blocklisted), 8 files deleted, season search grabbed 8x "1080p WEB h264-EDITH".
+Music app (music-app/server.py):
+- Track-list match (rules): if the album name doesn't match exactly, compare the Deezer track list of the request with each album Lidarr lists; >=60% same songs = match.
+- AI (DeepSeek deepseek-chat, temperature 0, JSON) only after that fails: picks a number from real MusicBrainz candidates or null. Its pick is verified by track list once the album is in Lidarr: <50% same songs -> rejected. Test: Chico Science "Da Lama ao Caos" -> Nação Zumbi (92% verified); Erasmo 80 -> AI wrongly said "Erasmo Carlos convida" with confidence; track check 20% -> rejected. So the AI never decides alone.
+- Loose name matches ("Erasmo" for "Erasmo 80", "Só morto" for the EP "Só Morto / Burning Night") no longer accepted directly: widen -> track list -> AI.
+- Soulseek: if rules reject every folder, DeepSeek picks one from the real folder list (with expected track titles); track count/bitrate re-checked; Lidarr's file matching (>=75%) still gates the import. Max 3 AI calls per request.
+- Soulseek query: repeated words removed ("Lô Borges Lô Borges"), retried without accents if 0 results.
+- Every AI call logged to music-app-data/ai_decisions.jsonl (prompt, answer, tokens). Key: ~/streamnico/.deepseek_key (600), mounted read-only (compose backup docker-compose.yml.bak-before-music-ai-2026-12-21).
+Open: Silo and Clayface have Italian flagged as the default audio track and Jellyfin's PlayDefaultAudioTrack=true; fixing the flags means editing files that are still seeding.

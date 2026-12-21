@@ -16,10 +16,11 @@ services:
       - "8192:8192"        # Byparr
       - "8888:8888"        # byparr-proxy (1337x)
       - "8889:8889"        # byparr-proxy-eztv
+      - "5030:5030"        # slskd (Soulseek) web UI
     environment:
       VPN_SERVICE_PROVIDER: protonvpn
       VPN_TYPE: wireguard
-      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY}
+      WIREGUARD_PRIVATE_KEY: <redacted>
       WIREGUARD_ADDRESSES: 10.2.0.2/32
       SERVER_COUNTRIES: Netherlands
       VPN_PORT_FORWARDING: "on"
@@ -28,6 +29,23 @@ services:
       - ./gluetun:/gluetun
     restart: unless-stopped
 
+
+  slskd:
+    image: slskd/slskd:latest
+    container_name: slskd
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    user: "1000:1000"
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./slskd:/app
+      - /mnt/media:/data
+      - /mnt/fast/incomplete:/data/incomplete   # in-progress downloads on the SSD
+      - /mnt/media/music:/music:ro
+    restart: unless-stopped
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
@@ -40,10 +58,11 @@ services:
       PGID: 1000
       TZ: Europe/Amsterdam
       WEBUI_PORT: 8080
-      WEBUI_PASSWORD: <REDACTED_QB_PASSWORD>
+      WEBUI_PASSWORD: <redacted>
     volumes:
       - ./qbittorrent:/config
       - /mnt/media:/data
+      - /mnt/fast/incomplete:/data/incomplete   # in-progress downloads on the SSD
     restart: unless-stopped
 
   jellyfin:
@@ -56,12 +75,12 @@ services:
     group_add:
       - "993"
     sysctls:
-      net.ipv4.tcp_congestion_control: bbr   # paced sending; see docs/PLAYBACK-STABILITY.md
+      net.ipv4.tcp_congestion_control: bbr
     environment:
       PUID: 1000
       PGID: 1000
       TZ: Europe/Amsterdam
-      JELLYFIN_PublishedServerUrl: http://192.168.68.81
+      JELLYFIN_PublishedServerUrl: http://192.168.68.81:8096
     volumes:
       - ./jellyfin:/config
       - /mnt/media:/data
@@ -143,7 +162,7 @@ services:
     hostname: streamnico
     network_mode: host
     environment:
-      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_AUTHKEY: <redacted>
       TS_STATE_DIR: /var/lib/tailscale
       TS_USERSPACE: "false"
     volumes:
@@ -220,15 +239,61 @@ services:
       byparr:
         condition: service_started
 
+
+  music:
+    image: python:3.12-slim
+    container_name: music
+    restart: unless-stopped
+    ports:
+      - "8091:8091"
+    environment:
+      TZ: Europe/Amsterdam
+      JELLYFIN_TOKEN: <redacted>
+    volumes:
+      - ./music-app:/app:ro
+      - ./music-app-data:/data
+      - ./.slskd_secret.json:/secrets/slskd.json:ro
+      - ./recs:/recs:ro
+      - ./lidarr:/lidarr:ro
+      - ./.deepseek_key:/secrets/deepseek_key:ro   # AI tie-breaker for album/folder matching
+    command: ["python", "-u", "/app/server.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8091/api/state\", timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  watch:
+    image: python:3.12-slim
+    container_name: watch
+    restart: unless-stopped
+    ports:
+      - "8092:8092"
+    environment:
+      TZ: Europe/Amsterdam
+      JELLYFIN_TOKEN: <redacted>
+    volumes:
+      - ./watch-app:/app:ro
+      - ./watch-app-data:/data
+      - ./seerr/settings.json:/secrets/seerr.json:ro
+    command: ["python", "-u", "/app/server.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8092/api/health\", timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
   recs-web:
     image: python:3.12-slim
     container_name: recs-web
     ports:
       - "8090:8090"
+    environment:
+      DEEPSEEK_API_KEY: <redacted>
     volumes:
       - ./recs:/recs
       - ./radarr:/radarr:ro
       - ./sonarr:/sonarr:ro
+      - ./lidarr:/lidarr:ro
     command: ["python", "-u", "/recs/recs_web.py"]
     restart: unless-stopped
 
@@ -246,3 +311,67 @@ services:
         condition: service_healthy
       byparr:
         condition: service_started
+
+  # ---------------- monitoring (OpenTelemetry -> Prometheus / Loki -> Grafana); data on the SSD
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    container_name: otelcol
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    user: "0:0"
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./monitoring/otelcol.yaml:/etc/otelcol/config.yaml:ro
+      - /:/hostfs:ro,rslave
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/log/streamnico-containers:/var/log/streamnico-containers:ro
+      - ./ops:/streamnico/ops:ro
+      - ./recs:/streamnico/recs:ro
+      - /mnt/fast/monitoring/otelcol:/var/lib/otelcol
+    mem_limit: 512m
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: prometheus
+    restart: unless-stopped
+    user: "65534:65534"
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=30d", "--web.enable-otlp-receiver", "--web.listen-address=:9090"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - /mnt/fast/monitoring/prometheus:/prometheus
+    mem_limit: 1g
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: loki
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["-config.file=/etc/loki/config.yaml"]
+    ports: ["127.0.0.1:3100:3100"]
+    volumes:
+      - ./monitoring/loki.yaml:/etc/loki/config.yaml:ro
+      - /mnt/fast/monitoring/loki:/loki
+    mem_limit: 1g
+  grafana:
+    image: grafana/grafana:13.4.0
+    container_name: grafana
+    restart: unless-stopped
+    network_mode: host
+    user: "472:0"
+    environment:
+      GF_SERVER_HTTP_PORT: "3001"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: <redacted>
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana-dashboards/streamnico.json
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - ./.grafana_admin:/run/secrets/grafana_admin:ro
+      - /mnt/fast/monitoring/grafana:/var/lib/grafana
+    mem_limit: 512m

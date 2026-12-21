@@ -592,16 +592,44 @@ def resolve_artist(w):
     return a, added
 
 
+def dz_tracks(w):
+    """Track titles of the requested album on Deezer (the request comes from there)."""
+    if not w.get("dz"):
+        return []
+    try:
+        return [t.get("title") for t in ((dz("/album/%d" % int(w["dz"])) or {}).get("tracks") or {}).get("data", [])]
+    except Exception:
+        return []
+
+
+def lidarr_tracks(album_id):
+    try:
+        return [t.get("title") for t in (lidarr("/track?albumId=%d" % album_id) or [])]
+    except Exception:
+        return []
+
+
+def track_overlap(a, b):
+    """Share of songs two track lists have in common (0..1), against the longer list."""
+    A = {norm_title(t) for t in a if t}
+    B = {norm_title(t) for t in b if t}
+    return len(A & B) / max(len(A), len(B)) if A and B else 0.0
+
+
 def pick_album(albums, w):
+    if w.get("mb_album"):       # the exact release (from the lookup or the AI match), whatever its title
+        m = next((x for x in albums if x.get("foreignAlbumId") == w["mb_album"]), None)
+        if m:
+            return m, True
     target = norm_album(w["album"])
     rank = lambda x: (x.get("foreignAlbumId") != w.get("mb_album"), x.get("albumType") != "Album",
                       bool(x.get("secondaryTypes")))
     exact = sorted((x for x in albums if norm_album(x["title"]) == target), key=rank)
     if exact:
-        return exact[0]
+        return exact[0], True
     loose = sorted((x for x in albums if target and (target in norm_album(x["title"]) or norm_album(x["title"]) in target)
                     and len(norm_album(x["title"])) > 3), key=rank)
-    return loose[0] if loose else None
+    return (loose[0] if loose else None), False
 
 
 def queue_blocks_soulseek(w, match, q):
@@ -715,8 +743,8 @@ def process_wants():
                 continue
             changed |= not had
             albums = lidarr("/album?artistId=%d" % a["id"]) or []
-            match = pick_album(albums, w)
-            if not match:
+            match, exact = pick_album(albums, w)
+            if not exact and not w.get("loose_ok"):
                 waited = time.time() - w.get("since", w["ts"])
                 if waited < 900:
                     continue        # Lidarr still loading the artist's albums
@@ -740,9 +768,48 @@ def process_wants():
                     lidarr("/command", "POST", {"name": "RefreshArtist", "artistId": a["id"]})
                     w.update(refreshed=True, since=time.time()); changed = True
                     continue
-                w.update(status="not_found", note="Lidarr doesn't list this album" if albums
-                         else "Lidarr has no albums for %s" % a["artistName"]); changed = True
-                continue
+                answered = False
+                if not w.get("tl_tried"):
+                    # deterministic: the album whose songs match the requested album's songs on Deezer
+                    w["tl_tried"] = time.time(); changed = True
+                    dzt = dz_tracks(w)
+                    if dzt and albums:
+                        ov, best_al = max(((track_overlap(dzt, lidarr_tracks(x["id"])), x) for x in albums),
+                                          key=lambda t: t[0])
+                        if ov >= 0.6:
+                            w.update(mb_album=best_al["foreignAlbumId"],
+                                     note="Matched by track list: %s (%d%%)" % (best_al["title"], ov * 100))
+                            log("want %s - %s: track list matches %s (%d%%)" % (w["artist"], w["album"], best_al["title"], ov * 100))
+                            continue
+                if not w.get("ai_album_tried"):
+                    # last resort: DeepSeek picks among real MusicBrainz candidates (or says none fits)
+                    w["ai_album_tried"] = time.time(); changed = True
+                    c, answered = ai_album_match(w, albums, a)
+                    if c:
+                        tgt = next((x for x in lidarr("/artist") or [] if x["foreignArtistId"] == c["afid"]), None) \
+                            or add_lidarr_artist_mb(c["afid"])
+                        if tgt:
+                            w.update(mb_album=c["fid"], lidarr_artist=tgt["id"], since=time.time(), ai_verify=True,
+                                     note="Matched by AI: %s - %s" % (c["artist"], c["title"]))
+                            w.pop("widened", None)
+                            continue
+                if match and not answered:
+                    w["loose_ok"] = True        # no AI verdict: keep the rule-based near match
+                else:
+                    w.update(status="not_found", note="Lidarr doesn't list this album" if albums
+                             else "Lidarr has no albums for %s" % a["artistName"]); changed = True
+                    continue
+            if w.get("ai_verify"):
+                dzt = dz_tracks(w)
+                ov = track_overlap(dzt, lidarr_tracks(match["id"])) if dzt else None
+                w.pop("ai_verify"); changed = True
+                if ov is not None and ov < 0.5:
+                    log("want %s - %s: AI pick %s rejected, track lists %d%% alike" % (w["artist"], w["album"], match["title"], ov * 100))
+                    w.pop("mb_album", None)
+                    w.update(status="not_found", note="AI suggested %s, but its songs don't match (%d%%)" % (match["title"], ov * 100))
+                    continue
+                log("want %s - %s: AI pick %s confirmed (track lists %s alike)" % (
+                    w["artist"], w["album"], match["title"], "%d%%" % (ov * 100) if ov is not None else "n/a"))
             st = match.get("statistics") or {}
             if st.get("trackFileCount", 0) and st.get("percentOfTracks", 0) >= 90:
                 if w["status"] != "done":
@@ -815,11 +882,154 @@ def _dirname(fn):
     return fn.rsplit(sep, 1)[0]
 
 
-def slsk_find(w, expected):
-    """Search Soulseek; return the best (user, directory, [files]) that is clearly this album."""
-    album_q = re.sub(r"[\(\[].*?[\)\]]", " ", w["album"])
-    q = re.sub(r"[^\w\s]", " ", "%s %s" % (w["artist"], album_q))
-    q = re.sub(r"\s+", " ", q).strip()
+# ---------------------------------------------------------------- AI tie-breaker (DeepSeek)
+# Only used when the deterministic rules found nothing. The model never invents ids or folders:
+# it picks a number from a list of real candidates (or null), and the pick is checked again by rules
+# (and for Soulseek by Lidarr's own file matching before anything is imported).
+DEEPSEEK_KEY_FILE = os.environ.get("DEEPSEEK_KEY_FILE", "/secrets/deepseek_key")
+AI_LOG = os.path.join(os.path.dirname(STATE), "ai_decisions.jsonl")
+
+
+def deepseek_json(task, system, user, max_tokens=200):
+    try:
+        key = open(DEEPSEEK_KEY_FILE).read().strip()
+    except Exception:
+        return None
+    body = {"model": "deepseek-chat", "temperature": 0, "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    try:
+        req = urllib.request.Request("https://api.deepseek.com/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            d = json.load(r)
+        out = json.loads(d["choices"][0]["message"]["content"])
+    except Exception as e:
+        log("deepseek %s failed: %s" % (task, e))
+        return None
+    try:
+        with open(AI_LOG, "a") as f:
+            f.write(json.dumps({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "task": task, "prompt": user,
+                                "answer": out, "tokens": (d.get("usage") or {}).get("total_tokens")},
+                               ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    return out
+
+
+def _ai_pick(out, n):
+    if not isinstance(out, dict):
+        return None
+    p = out.get("pick")
+    try:
+        conf = float(out.get("confidence") or 0)
+    except (TypeError, ValueError):
+        conf = 0
+    if isinstance(p, int) and not isinstance(p, bool) and 0 <= p < n and conf >= 0.7:
+        return p
+    return None
+
+
+def ai_album_match(w, artist_albums, artist):
+    """Which MusicBrainz release (from Lidarr lookups) is this request? Returns a candidate dict or None."""
+    cands, seen = [], set()
+
+    def add(r, default_artist=None):
+        fid = r.get("foreignAlbumId")
+        ar = r.get("artist") or default_artist or {}
+        if not fid or fid in seen or not ar.get("foreignArtistId"):
+            return
+        seen.add(fid)
+        cands.append({"fid": fid, "title": r.get("title") or "", "artist": ar.get("artistName") or "",
+                      "afid": ar["foreignArtistId"], "type": r.get("albumType") or "",
+                      "sec": r.get("secondaryTypes") or [], "year": (r.get("releaseDate") or "")[:4]})
+    for x in artist_albums:
+        add(x, artist)
+    base = re.sub(r"[\(\[].*?[\)\]]", " ", w["album"]).strip()
+    for term in dict.fromkeys(["%s %s" % (w["artist"], base), base, w["album"]]):
+        try:
+            for r in (lidarr("/album/lookup?term=" + up.quote(term)) or [])[:12]:
+                add(r)
+        except Exception:
+            pass
+    cands = cands[:40]
+    if not cands:
+        return None, False
+    lines = "\n".join("%d. %s | %s | %s%s | %s" % (i, c["title"], c["artist"], c["type"],
+                                                  ("/" + ",".join(c["sec"])) if c["sec"] else "", c["year"])
+                      for i, c in enumerate(cands))
+    dzt = dz_tracks(w)
+    user = ("A listener requested this album (names come from Deezer, so spelling, language, edition words, or the "
+            "credited artist may differ from MusicBrainz, e.g. a band credited under its frontman's name):\n"
+            "artist: %s\nalbum: %s\n%s\nMusicBrainz candidates (number. title | artist | type | year):\n%s\n\n"
+            "Which candidate is the SAME album? Any edition or remaster of it counts. A different album, a single, "
+            "or a compilation that only contains some of its songs does not. If none is clearly the same album, "
+            "answer null.\nReply as JSON: {\"pick\": <number or null>, \"confidence\": <0..1>, \"why\": \"<short>\"}"
+            % (w["artist"], w["album"], ("Deezer track list: %s\n" % "; ".join(t or "?" for t in dzt[:30])) if dzt else "",
+               lines))
+    out = deepseek_json("album_match", "You match music requests to MusicBrainz releases. Be strict; reply only JSON.",
+                        user)
+    p = _ai_pick(out, len(cands))
+    log("ai album match %s - %s: %s" % (w["artist"], w["album"],
+                                        ("%s - %s (%s)" % (cands[p]["artist"], cands[p]["title"], out.get("why")))
+                                        if p is not None else "no match (%s)" % ((out or {}).get("why") or "no answer")))
+    return (cands[p] if p is not None else None), isinstance(out, dict)
+
+
+def ai_slsk_pick(w, expected, match, pool):
+    """The rules rejected every Soulseek folder: let DeepSeek choose one that is this album,
+    then check track count and quality again. Returns (score, user, dir, files) or None."""
+    tracks = []
+    if match:
+        try:
+            tracks = [t.get("title") for t in (lidarr("/track?albumId=%d" % match["id"]) or [])][:40]
+        except Exception:
+            tracks = []
+    groups = {}     # same folder name + size shared by many users: list once, keep the best source
+    for r, d, files in pool:
+        leaf = d.replace("\\", "/").rstrip("/").split("/")
+        key = (norm("/".join(leaf[-2:])), len(files))
+        src = (1 if r.get("hasFreeUploadSlot") else 0, -(r.get("queueLength") or 0), r.get("uploadSpeed") or 0)
+        if key not in groups or src > groups[key][0]:
+            groups[key] = (src, r, d, files)
+    items = sorted(groups.values(), key=lambda g: (abs(len(g[3]) - expected) if expected else 0, [-x for x in g[0]]))[:30]
+    if not items:
+        return None
+    lines = []
+    for i, (_, r, d, files) in enumerate(items):
+        tail = "/".join(d.replace("\\", "/").split("/")[-2:])
+        names = ", ".join(f["filename"].replace("\\", "/").rsplit("/", 1)[-1] for f in files[:3])
+        fmt = "FLAC" if all(f["filename"].lower().endswith(".flac") for f in files) else "MP3/other"
+        lines.append("%d. %s | %d files | %s | e.g. %s" % (i, tail[-90:], len(files), fmt, names[:160]))
+    user = ("Find the folder that is this album on Soulseek.\nartist: %s\nalbum: %s\nexpected tracks (%d): %s\n\n"
+            "Folders (number. path | file count | format | sample files):\n%s\n\n"
+            "Pick the folder that holds this album (complete, studio version unless the album itself is live or a "
+            "compilation). Folder names may be misspelled, abbreviated, in another language, or include the year/label. "
+            "If none clearly is this album, answer null.\n"
+            "Reply as JSON: {\"pick\": <number or null>, \"confidence\": <0..1>, \"why\": \"<short>\"}"
+            % (w["artist"], w["album"], len(tracks) or expected, "; ".join(t or "?" for t in tracks) or "unknown",
+               "\n".join(lines)))
+    out = deepseek_json("slsk_folder", "You pick the right album folder from Soulseek search results. Be strict; reply only JSON.",
+                        user)
+    p = _ai_pick(out, len(items))
+    if p is None:
+        log("ai slsk %s - %s: no folder (%s)" % (w["artist"], w["album"], (out or {}).get("why") or "no answer"))
+        return None
+    _, r, d, files = items[p]
+    n = len(files)
+    flac = all(f["filename"].lower().endswith(".flac") for f in files)
+    rates = [f.get("bitRate") or 0 for f in files if not f["filename"].lower().endswith(".flac")]
+    if expected and not (max(3, expected * 0.6) <= n <= expected * 1.6 + 2):
+        log("ai slsk %s - %s: rejected pick %s (%d files, expected %d)" % (w["artist"], w["album"], d[-60:], n, expected))
+        return None
+    if not flac and rates and min(rates) and min(rates) < 192:
+        log("ai slsk %s - %s: rejected pick %s (bitrate %d)" % (w["artist"], w["album"], d[-60:], min(rates)))
+        return None
+    log("ai slsk %s - %s: picked %s (%s)" % (w["artist"], w["album"], d[-60:], out.get("why")))
+    return (0, r["username"], d, files)
+
+
+def _slsk_search(q):
     srch = slskd("/searches", "POST", {"searchText": q, "searchTimeout": 20000, "responseLimit": 300, "fileLimit": 20000})
     for _ in range(40):
         time.sleep(1.5)
@@ -830,9 +1040,23 @@ def slsk_find(w, expected):
         slskd("/searches/" + srch["id"], "DELETE")
     except Exception:
         pass
+    return res
+
+
+def slsk_find(w, expected, match=None):
+    """Search Soulseek; return the best (user, directory, [files]) that is clearly this album.
+    If the rules accept no folder, DeepSeek may pick one (see ai_slsk_pick)."""
+    album_q = re.sub(r"[\(\[].*?[\)\]]", " ", w["album"])
+    words = re.sub(r"[^\w\s]", " ", "%s %s" % (w["artist"], album_q)).split()
+    q = " ".join(dict.fromkeys(words))     # "Lô Borges Lô Borges" -> "Lô Borges" (self-titled)
+    res = _slsk_search(q)
+    plain = unicodedata.normalize("NFKD", q).encode("ascii", "ignore").decode()
+    if not res and plain != q:
+        res = _slsk_search(plain)            # peers' folders are often unaccented ("Lo Borges")
     want_album, want_artist = norm_album(w["album"]), norm(w["artist"])
     tried = {(t["user"], t["dir"]) for t in w.get("slsk_tried", [])}
     best = None
+    pool = []       # every untried folder with 3+ audio files, for the AI fallback
     for r in res:
         folders = collections.defaultdict(list)
         for f in r.get("files", []):
@@ -841,6 +1065,8 @@ def slsk_find(w, expected):
         for d, files in folders.items():
             if (r["username"], d) in tried:
                 continue
+            if len(files) >= 3:
+                pool.append((r, d, files))
             dn = norm(d)
             leaf = norm(d.replace("\\", "/").rsplit("/", 1)[-1])
             if want_album and want_album not in dn:
@@ -865,6 +1091,9 @@ def slsk_find(w, expected):
             score -= 3 if re.search(r"live|ao vivo|remix|karaoke", d, re.I) and not re.search(r"live|vivo", w["album"], re.I) else 0
             if not best or score > best[0]:
                 best = (score, r["username"], d, files)
+    if not best and pool and w.get("ai_slsk_n", 0) < 3:
+        w["ai_slsk_n"] = w.get("ai_slsk_n", 0) + 1
+        best = ai_slsk_pick(w, expected, match, pool)
     return best, len(res)
 
 
@@ -892,8 +1121,8 @@ def slsk_step(w, match):
     if not job:
         active = sum(1 for x in state["wants"] if x.get("slsk") and x["status"] == "downloading"
                      and not x["slsk"].get("imported"))
-        if active >= SLSK_MAX_ACTIVE or len(w.get("slsk_tried", [])) >= 3:
-            if len(w.get("slsk_tried", [])) >= 3 and w["status"] != "not_found":
+        if active >= SLSK_MAX_ACTIVE or len(w.get("slsk_tried", [])) >= w.get("slsk_max", 3):
+            if len(w.get("slsk_tried", [])) >= w.get("slsk_max", 3) and w["status"] != "not_found":
                 w.update(status="not_found", note="No working source on torrents or Soulseek (3 tries)")
                 return True
             return False
@@ -901,7 +1130,7 @@ def slsk_step(w, match):
             return False
         expected = (match.get("statistics") or {}).get("totalTrackCount") or 0
         w["slsk_searched"] = now
-        best, nres = slsk_find(w, expected)
+        best, nres = slsk_find(w, expected, match)
         if not best:
             w["note"] = "Not on Soulseek yet (%d people answered); retrying in 6 h" % nres
             log("slsk: nothing for %s - %s (%d responses)" % (w["artist"], w["album"], nres))
