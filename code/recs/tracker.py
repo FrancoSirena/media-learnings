@@ -1,3 +1,4 @@
+import os
 #!/usr/bin/env python3
 """Watch-triggered tracker: collections + next seasons, driven by watch/like.
 
@@ -10,7 +11,7 @@ Idempotent: re-running daily just skips what's already added/monitored.
 import json, urllib.request, re, collections, time, datetime
 
 TMDB = "https://api.themoviedb.org/3"
-TMDB_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJiZmI5Njk5MTI0OWRkMWFjNmVkZTVjY2VhY2YwYmE1OSIsIm5iZiI6MTc5NzE3NDQyNS40MjksInN1YiI6IjZiMWViNDk5Y2NmOTMzNzk4NjUzOGExNSIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.aus1JFF6dhJLWsB1tlY6EUsMnZD_p4zXWuSxVGBEYBQ"
+TMDB_TOKEN = os.environ.get("TMDB_TOKEN") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmdb_token")).read().strip()
 JF = "http://127.0.0.1:8096"
 JF_KEY = "<redacted>"
 BASE = "/home/franco_sirena/streamnico"

@@ -6,7 +6,7 @@ from urllib.parse import urlparse, parse_qs
 
 JF = os.environ.get("JELLYFIN_URL", "http://jellyfin:8096")
 JF_KEY = os.environ.get("JELLYFIN_KEY", "<REDACTED_JELLYFIN_KEY>")
-TMDB_TOKEN = os.environ.get("TMDB_TOKEN", "<REDACTED_TMDB_TOKEN>")
+TMDB_TOKEN = os.environ.get("TMDB_TOKEN") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmdb_token")).read().strip()
 TMDB = "https://api.themoviedb.org/3"
 RATINGS_FILE = os.environ.get("RATINGS_FILE", "/recs/ratings.json")
 WEB = os.environ.get("PUBLIC_JELLYFIN", "http://192.168.68.81:8096")

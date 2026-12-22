@@ -1,10 +1,11 @@
+import os
 #!/usr/bin/env python3
 """Streamnico recommendations: taste profile + TMDB discover + auto-add to Radarr."""
 import json, urllib.request, collections, sys
 
 JF = "http://127.0.0.1:8096"
 JF_KEY = "<REDACTED_JELLYFIN_KEY>"
-TMDB_KEY = "<REDACTED_TMDB_TOKEN>"
+TMDB_KEY = os.environ.get("TMDB_TOKEN") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmdb_token")).read().strip()
 TMDB = "https://api.themoviedb.org/3"
 RADARR = "http://127.0.0.1:7878/api/v3"
 RATINGS_FILE = "/home/franco_sirena/streamnico/recs/ratings.json"

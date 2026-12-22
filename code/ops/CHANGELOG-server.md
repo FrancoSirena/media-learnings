@@ -208,3 +208,14 @@ Tests: 8 folder-name cases (incl. "Alive", "Delivery Man", a request titled "Ao 
 One-off: deleted the 18 live files (Lidarr trackfile bulk delete, album 860), unmonitored 860, monitored
 859 "HOT 20 Os Replicantes" (1999 compilation = the Deezer album), retargeted the request to it; Soulseek
 folder "Os Replicantes - 1999 - Hot 20" (20 files) queued. Audit: no other request was matched to a Live album.
+
+## 2026-12-22 Secrets scan of the public repo; TMDB token moved out of the code
+
+- Tailscale: the setup key was revoked in the admin console, so the TS_AUTHKEY line was removed from docker-compose.yml
+  (backup docker-compose.yml.bak-before-authkey-removal-2026-12-22). The node keeps its saved login in ./tailscale.
+- Scan: 46 real secret values taken from the server (Arr API keys, Jellyfin tokens, qBittorrent, slskd, Seerr, Bazarr,
+  Grafana, Gmail, DeepSeek, VPN key, Tailscale key, home public IP, email) were matched against every commit of this
+  repo, plus pattern checks (JWT, sk-, gh*_, AKIA, private keys, user:pass@ URLs, long hex strings, emails).
+  Result: one leak. The TMDB API read token was in code/recs/tracker.py from commit 88f9f03 (2026-12-16) on.
+- Fix: recs.py, tracker.py, recs_profile.py and recs_web.py now read the token from $TMDB_TOKEN or
+  recs/.tmdb_token (mode 600, not in the repo). To rotate it, regenerate it on TMDB and replace that one file.
