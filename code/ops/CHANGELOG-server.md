@@ -219,3 +219,27 @@ folder "Os Replicantes - 1999 - Hot 20" (20 files) queued. Audit: no other reque
   Result: one leak. The TMDB API read token was in code/recs/tracker.py from commit 88f9f03 (2026-12-16) on.
 - Fix: recs.py, tracker.py, recs_profile.py and recs_web.py now read the token from $TMDB_TOKEN or
   recs/.tmdb_token (mode 600, not in the repo). To rotate it, regenerate it on TMDB and replace that one file.
+
+## 2026-12-22 Security scan and hardening
+
+Scan (nothing reachable from the internet: no router forwards incl. UPnP, no public IPv6, Tailscale Funnel off,
+no subnet routes/exit node, no Tailscale SSH, no private SSH keys on the server). Found on the LAN/tailnet:
+Lidarr and Bazarr had no login and put their API keys in the page; Grafana guests could read all container logs;
+SSH accepted passwords. Trivy (CRITICAL/HIGH, fixed-only) on 21 images: FlareSolverr's Chromium 152 had
+code-execution bugs (fix in 156); Lidarr bundles .NET 8.0.27 (ASP.NET bypass/tampering; newest image ls53 still
+has it); Seerr's is Windows-only; the rest is library noise. Reports in /tmp/trivy/*.json on the server.
+
+Changes (backups *.bak-before-hardening-2026-12-22 / *.bak-before-login-2026-12-22):
+1. FlareSolverr removed: unused (1 request in 3 days, Prowlarr's ping; its Prowlarr proxy had no tags, so no
+   indexer used it; Byparr does the work). Container, image, compose block and Prowlarr indexer proxy deleted.
+   Prowlarr test-all: all 6 indexers OK.
+2. Lidarr: Forms login. The Sonarr user row (same Servarr PBKDF2 format) was copied into lidarr.db, so the login
+   is the same as Sonarr's. Page no longer contains the API key; API without key 401; music app (key) 200.
+3. Bazarr: form login, user danico, generated password in ~/streamnico/.bazarr_login (600). Wrong password 403,
+   right one 204; API key access (Sonarr/Radarr) still 200.
+4. Grafana: GF_AUTH_ANONYMOUS_ENABLED false (set in docker-compose.yml; the monitoring file was merged into it,
+   editing monitoring/compose-monitoring.yml alone does nothing). Without login: 401 / redirect to /login.
+   Admin login: user admin, password in ~/streamnico/.grafana_admin (sudo cat).
+5. SSH: /etc/ssh/sshd_config.d/01-hardening.conf: no passwords, no keyboard-interactive, root key-only, no X11.
+   Checked key-only login first; afterwards key works and password login is refused.
+Still open by choice: the music (8091), Watch (8092), recs (8090) apps and homepage (3000) have no login (LAN/tailnet only).
