@@ -185,3 +185,26 @@ Why: files can only get their default audio fixed after seeding, and 121 torrent
 - Queue: active torrents 8 -> 25, active downloads 20 -> 15 (the 8-total cap was the real limit), active uploads 3 -> 10, "don't count slow torrents" on (stalled ones no longer block slots). Result: 25 active instead of 8.
 Backups: ops/qbit-seeding-limits.bak-2026-12-21.json, ops/qbit-queue-limits.bak-2026-12-21.json. The playback guard still stops unfinished downloads and throttles while someone watches.
 Note: the qBittorrent API returned 403 on the first setPreferences calls with a fresh login; a new login (204) then worked.
+
+## 2026-12-22 Music requests: never a live recording for a studio request
+
+Problem: "Os Replicantes - Os Replicantes" arrived as a live show (Soulseek folder "Replicantes_Os-Ao_Vivo_2-Live-BR-2000").
+Two mistakes stacked up:
+1. Album match: the request (Deezer: 1999 RCA compilation, 20 tracks) was matched by title to the MusicBrainz album
+   "Os Replicantes" (1996), which is a *Live* album (secondary type Live). Same title, overlapping songs.
+2. Folder pick: the rules only gave live folders a -3 score penalty, and the DeepSeek folder pick saw "Ao Vivo 2000"
+   and still chose it because the song list matched (a live album has the same song names as the studio one).
+
+Fix (music-app/server.py, backup server.py.bak-2026-12-22, state.json.bak-2026-12-22):
+- LIVE_RX = live | ao vivo | en vivo | unplugged | concert. A request whose own title matches it is a live request
+  and is left alone.
+- is_live_folder(): a Soulseek folder whose path, or most of whose file names ("Song (Live)"), match LIVE_RX is
+  skipped completely: not scored, and not shown to the AI. The AI prompt also says never to pick a live recording.
+- live_mismatch(): MusicBrainz albums with secondary type Live are dropped from album_candidates, pick_album,
+  the track-list match and the AI album candidates.
+- Policy: the studio album is just harder to find; keep looking (6 h Soulseek retries) instead of taking a live one.
+Tests: 8 folder-name cases (incl. "Alive", "Delivery Man", a request titled "Ao Vivo No Rio") and 5 album-type cases pass.
+
+One-off: deleted the 18 live files (Lidarr trackfile bulk delete, album 860), unmonitored 860, monitored
+859 "HOT 20 Os Replicantes" (1999 compilation = the Deezer album), retargeted the request to it; Soulseek
+folder "Os Replicantes - 1999 - Hot 20" (20 files) queued. Audit: no other request was matched to a Live album.

@@ -521,6 +521,13 @@ def req_profile_id():
     return _req_profile[0]
 
 
+def live_mismatch(x, w):
+    """A live album (MusicBrainz secondary type Live) for a request that isn't for a live album.
+    Live albums often share the studio album's title or songs; never match one by accident."""
+    sec = [(t.get("name") if isinstance(t, dict) else t) or "" for t in (x.get("secondaryTypes") or [])]
+    return any(t.lower() == "live" for t in sec) and not LIVE_RX.search(w["album"])
+
+
 def album_candidates(w):
     """Ask Lidarr (MusicBrainz) which release this request means. The artist comes from the album,
     so 'Rodriguez - Cold Fact' finds Sixto Rodriguez (not another Rodriguez) and
@@ -534,7 +541,7 @@ def album_candidates(w):
             res = []
         for r in res:
             an = norm((r.get("artist") or {}).get("artistName"))
-            if not an or norm_album(r.get("title")) != target:
+            if not an or norm_album(r.get("title")) != target or live_mismatch(r, w):
                 continue
             if not (an == wa or (len(wa) >= 4 and (wa in an or an in wa))):
                 continue
@@ -617,6 +624,7 @@ def track_overlap(a, b):
 
 
 def pick_album(albums, w):
+    albums = [x for x in albums if not live_mismatch(x, w)]
     if w.get("mb_album"):       # the exact release (from the lookup or the AI match), whatever its title
         m = next((x for x in albums if x.get("foreignAlbumId") == w["mb_album"]), None)
         if m:
@@ -773,8 +781,9 @@ def process_wants():
                     # deterministic: the album whose songs match the requested album's songs on Deezer
                     w["tl_tried"] = time.time(); changed = True
                     dzt = dz_tracks(w)
-                    if dzt and albums:
-                        ov, best_al = max(((track_overlap(dzt, lidarr_tracks(x["id"])), x) for x in albums),
+                    studio = [x for x in albums if not live_mismatch(x, w)]
+                    if dzt and studio:
+                        ov, best_al = max(((track_overlap(dzt, lidarr_tracks(x["id"])), x) for x in studio),
                                           key=lambda t: t[0])
                         if ov >= 0.6:
                             w.update(mb_album=best_al["foreignAlbumId"],
@@ -937,7 +946,7 @@ def ai_album_match(w, artist_albums, artist):
     def add(r, default_artist=None):
         fid = r.get("foreignAlbumId")
         ar = r.get("artist") or default_artist or {}
-        if not fid or fid in seen or not ar.get("foreignArtistId"):
+        if not fid or fid in seen or not ar.get("foreignArtistId") or live_mismatch(r, w):
             return
         seen.add(fid)
         cands.append({"fid": fid, "title": r.get("title") or "", "artist": ar.get("artistName") or "",
@@ -1004,7 +1013,8 @@ def ai_slsk_pick(w, expected, match, pool):
     user = ("Find the folder that is this album on Soulseek.\nartist: %s\nalbum: %s\nexpected tracks (%d): %s\n\n"
             "Folders (number. path | file count | format | sample files):\n%s\n\n"
             "Pick the folder that holds this album (complete, studio version unless the album itself is live or a "
-            "compilation). Folder names may be misspelled, abbreviated, in another language, or include the year/label. "
+            "compilation). Never pick a live recording (\"ao vivo\", \"live\", concert) for a studio album, even if "
+            "the song list matches. Folder names may be misspelled, abbreviated, in another language, or include the year/label. "
             "If none clearly is this album, answer null.\n"
             "Reply as JSON: {\"pick\": <number or null>, \"confidence\": <0..1>, \"why\": \"<short>\"}"
             % (w["artist"], w["album"], len(tracks) or expected, "; ".join(t or "?" for t in tracks) or "unknown",
@@ -1043,6 +1053,20 @@ def _slsk_search(q):
     return res
 
 
+LIVE_RX = re.compile(r"\blive\b|ao[ _.-]*vivo|en[ _.-]*vivo|unplugged|\bconcert\b", re.I)
+
+
+def is_live_folder(d, files, w):
+    """A live recording, when the request is not for a live album: the folder name says so, or most
+    file names do ("Song (Live)"). The studio album is just harder to find; keep looking for it."""
+    if LIVE_RX.search(w["album"]):
+        return False
+    if LIVE_RX.search(d.replace("_", " ")):
+        return True
+    names = [f["filename"].replace("\\", "/").rsplit("/", 1)[-1] for f in files]
+    return bool(names) and sum(1 for n in names if LIVE_RX.search(n.replace("_", " "))) > len(names) / 2
+
+
 def slsk_find(w, expected, match=None):
     """Search Soulseek; return the best (user, directory, [files]) that is clearly this album.
     If the rules accept no folder, DeepSeek may pick one (see ai_slsk_pick)."""
@@ -1065,6 +1089,8 @@ def slsk_find(w, expected, match=None):
         for d, files in folders.items():
             if (r["username"], d) in tried:
                 continue
+            if is_live_folder(d, files, w):
+                continue    # never a live recording for a studio album request (rules or AI)
             if len(files) >= 3:
                 pool.append((r, d, files))
             dn = norm(d)
@@ -1088,7 +1114,7 @@ def slsk_find(w, expected, match=None):
             score += min((r.get("uploadSpeed") or 0) / 2e6, 3)
             score += 2 if want_artist in dn else 0
             score += 2 if want_album and want_album in leaf else 0
-            score -= 3 if re.search(r"live|ao vivo|remix|karaoke", d, re.I) and not re.search(r"live|vivo", w["album"], re.I) else 0
+            score -= 3 if re.search(r"remix|karaoke", d, re.I) and not re.search(r"remix|karaoke", w["album"], re.I) else 0
             if not best or score > best[0]:
                 best = (score, r["username"], d, files)
     if not best and pool and w.get("ai_slsk_n", 0) < 3:
