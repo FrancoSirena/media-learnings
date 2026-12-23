@@ -242,3 +242,10 @@ details.grp summary .ib svg{width:18px;height:18px}
 .castpill svg{width:18px;height:18px}
 .castpill b{font-weight:700}
 #mini.cast .mini-txt small{color:var(--ac)}
+/* home: playlists first, as big cards */
+.card.pl .plcov{width:240px;height:240px;border-radius:10px;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;background:var(--s2);box-shadow:0 8px 24px #0006}
+.card.pl .plcov img{width:100%;height:100%;object-fit:cover;display:block}
+.card.wide .fab{top:186px}
+h2 .linkbtn{color:var(--ac);font-size:13px;font-weight:650}
+details.more{margin:0}
+details.more summary{color:var(--mu);font-size:14px}

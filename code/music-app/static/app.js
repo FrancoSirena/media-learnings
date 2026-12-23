@@ -365,20 +365,33 @@ V.home = async () => {
   for (const a of S.albums) { if (tiles.length >= 6) break; if (!h.recentAlbums.includes(a.k)) tiles.push(`<a class="qt" href="#/album/${encodeURIComponent(a.k)}">${cover(img(a.img, 120), '')}<span>${esc(a.t)}</span></a>`); }
   const radios = h.topArtists.slice(0, 8).map(a => `<button class="card mix" data-act="radio" data-k="${esc(a.k)}"><div class="mixcov">${cover(artpic(a.name), '')}<span class="band" style="background:${genreColor(a.k)}"></span><span class="lbl">${esc(a.name)} Radio</span></div><small>${esc(a.name)} and similar artists you have</small></button>`).join('');
   const genres = h.mixes.map(g => { const s = S.songs.find(x => x.g === g && x.img); return `<button class="card mix" data-act="genreMix" data-g="${esc(g)}"><div class="mixcov" style="background:${genreColor(g)}">${s ? cover(img(s.img, 300), '') : ''}<span class="band" style="background:${genreColor(g)}"></span><span class="lbl">${esc(g)} Mix</span></div><small>${S.songs.filter(x => x.g === g).length} songs, shuffled</small></button>`; }).join('');
-  const onRepeat = h.onRepeat.map(id => S.byId.get(id)).filter(Boolean);
+  const top = (h.topPlayed || h.onRepeat).map(id => S.byId.get(id)).filter(Boolean);
   const pending = S.state.wants.filter(w => !['done', 'not_found', 'check'].includes(w.status));
   const firstRow = S.disc?.rows?.[0];
   let html = `<h1>${hello()}</h1>${ownedToggle()}<div class="quick">${tiles.join('')}</div>`;
-  if (pending.length && !ownedOnly) html += shelf('On its way', pending.map(w => `<a class="card" href="#/library/requests">${cover(w.cover, 'art')}<b>${esc(w.album)}</b><small>${esc(w.artist)}</small><div style="margin-top:6px">${wantChip(w)}</div></a>`).join(''));
+  html += shelf('Your playlists', Object.entries(S.state.playlists).filter(([n, ids]) => n !== LIKED && ids.length).map(([n, ids]) => playlistCard(n, ids)).join(''), '#/library/playlists');
   html += shelf('Your mixes', radios + genres, null, 'Radio from an artist, or a genre, from your own library');
-  if (onRepeat.length) html += `<h2>On repeat</h2>` + songRows(onRepeat.slice(0, 5), { from: 'On repeat' });
+  if (top.length) {
+    const tid = 'c' + (ctxN++); ctx[tid] = { ids: top.map(s => s.id), from: 'Top played', href: '#/' };
+    html += `<h2>Top played<small><button class="linkbtn" data-act="playTop">Play all</button></small></h2>` + songRows(top.slice(0, 6), { from: 'Top played', href: '#/' }).replace(/data-ctx="c\d+"/g, `data-ctx="${tid}"`)
+      + (top.length > 6 ? `<details class="grp more"><summary>${top.length - 6} more<span class="chev">${I.chev}</span></summary>${songRows(top.slice(6), { from: 'Top played', href: '#/' }).replace(/data-ctx="c\d+"/g, `data-ctx="${tid}"`).replace(/data-i="(\d+)"/g, (m, i) => `data-i="${+i + 6}"`)}</details>` : '');
+  }
   html += shelf('Your top artists', h.topArtists.map(a => artistCard(a.name, a.k)).join(''));
   if (firstRow && !ownedOnly) html += shelf(firstRow.title, firstRow.items.slice(0, 10).map(discCard).join(''), '#/discover', firstRow.sub);
   html += shelf('Recently added', S.albums.slice(0, 14).map(albumCard).join(''), '#/library/albums');
+  if (pending.length && !ownedOnly) html += shelf('On its way', pending.map(w => `<a class="card" href="#/library/requests">${cover(w.cover, 'art')}<b>${esc(w.album)}</b><small>${esc(w.artist)}</small><div style="margin-top:6px">${wantChip(w)}</div></a>`).join(''), '#/library/requests');
   if (h.plays < 20) html += `<div class="empty"><b>The more you play, the better it gets</b>Every song you finish or skip here tunes your mixes and Discover. Right now it's starting from your Spotify top artists.</div>`;
   return html;
 };
 
+// big playlist card: 2x2 collage of its first different album covers, play button
+function playlistCard(n, ids) {
+  const covers = [], seen = new Set();
+  for (const id of ids) { const s = S.byId.get(id); if (s?.img && !seen.has(s.alk)) { seen.add(s.alk); covers.push(img(s.img, 240)); } if (covers.length === 4) break; }
+  const art = covers.length >= 4 ? `<div class="plcov">${covers.map(c => `<img src="${esc(c)}" loading="lazy" alt="">`).join('')}</div>` : cover(covers[0] || '', 'art');
+  const arts = [...new Set(ids.map(id => S.byId.get(id)?.a).filter(Boolean))];
+  return `<div class="card wide pl"><a href="#/playlist/${encodeURIComponent(n)}">${art}<b>${esc(n)}</b><small>${esc(arts.slice(0, 3).join(', '))}${arts.length > 3 ? ' and more' : ''} · ${ids.length} songs</small></a><button class="fab" data-act="playPlaylist" data-name="${esc(n)}" data-sh="1" aria-label="Shuffle ${esc(n)}">${I.shuffle}</button></div>`;
+}
 function discCard(c) {
   const because = c.because?.length ? 'Because you like ' + c.because.slice(0, 2).join(' & ') : '';
   return `<div class="card round" style="text-align:center"><a href="#/artist/${encodeURIComponent(c.name)}?dz=${c.dz}">${cover(c.pic, 'art')}<b>${esc(c.name)}</b></a>
@@ -771,6 +784,7 @@ const A = {
     if (!P.queue.length) return toast('Play something first, then pick AirPlay');
     audio.webkitShowPlaybackTargetPicker();
   },
+  playTop: () => { const ids = (S.home?.topPlayed || []).filter(id => S.byId.has(id)); playList(ids, 0, { from: 'Top played', href: '#/' }); },
   shuffleAll: () => playList(S.songs.map(s => s.id), -1, { shuffle: true, from: 'All your songs', href: '#/library/songs' }),
   playAlbum: el => { const k = el.dataset.k; playList(albumSongs(k).map(s => s.id), el.dataset.sh ? -1 : 0, { shuffle: !!el.dataset.sh, from: S.albumByK.get(k)?.t, href: '#/album/' + encodeURIComponent(k) }); },
   playArtist: el => { const k = el.dataset.k; const list = (S.byArtist.get(k) || []).slice().sort((a, b) => b.y - a.y || a.al.localeCompare(b.al) || a.n - b.n); playList(list.map(s => s.id), el.dataset.sh ? -1 : 0, { shuffle: !!el.dataset.sh, from: artistName(k), href: '#/artist/' + encodeURIComponent(artistName(k)) }); },

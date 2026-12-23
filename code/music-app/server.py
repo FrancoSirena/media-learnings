@@ -297,7 +297,7 @@ def taste():
             for i, a in enumerate(items):
                 k = norm(a["name"]); names.setdefault(k, a["name"])
                 score[k] += w * (1 - i / max(len(items), 1)) * fade
-        for key in ("tracks_long_term", "tracks_medium_term", "tracks_short_term"):
+        for key in ("tracks_long", "tracks_long_term", "tracks_medium_term", "tracks_short_term"):
             for t in (sp.get(key) or {}).get("items", []):
                 for a in t.get("artists", [])[:1]:
                     k = norm(a["name"]); names.setdefault(k, a["name"])
@@ -1583,6 +1583,44 @@ class H(BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------- views
+def _title_key(t):
+    """'Mahal - Edit', 'Sugar Man (Remastered 2008)' -> 'mahal', 'sugar man'"""
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", t or "")
+    t = re.sub(r"\s+-\s+.*$", "", t)
+    return norm(t)
+
+
+def top_played(d, by_artist, plays, n=40):
+    """Songs you play most. Starts from the Spotify top 50 (fading out over ~3 months, like taste()),
+    then plays here (30 s or more) and plays from other Jellyfin apps take over."""
+    score = collections.Counter()
+    now = time.time()
+    try:
+        sp = json.load(open(SPOTIFY_FILE))
+        fade = 0.5 ** ((now - os.path.getmtime(SPOTIFY_FILE)) / 86400 / 90)
+        items = (sp.get("tracks_long") or sp.get("tracks_long_term") or {}).get("items", [])
+        for i, tr in enumerate(items):
+            a = (tr.get("artists") or [{}])[0].get("name", "")
+            cands = [s for k, songs in by_artist.items() if names_match(a, songs[0]["a"]) for s in songs
+                     if _title_key(s["t"]) == _title_key(tr.get("name"))]
+            if cands:   # prefer the studio album: oldest year, then the album with most songs
+                best = min(cands, key=lambda s: (s["y"] or 9999, -sum(1 for x in by_artist[s["ak"]] if x["alk"] == s["alk"])))
+                score[best["id"]] += 6 * (1 - i / max(len(items), 1)) * fade + 1
+    except Exception:
+        log("top_played spotify", traceback.format_exc())
+    mine = collections.Counter()
+    for pl in plays:
+        if pl.get("secs", 0) >= 30:
+            w = 0.5 ** ((now - pl.get("ts", now)) / 86400 / HALF_LIFE_DAYS)
+            score[pl.get("id")] += 1.5 * w; mine[pl.get("id")] += 1
+    for s in d["songs"]:          # plays from Finamp etc. that this app didn't log
+        extra = s["jfp"] - mine.get(s["id"], 0)
+        if extra > 0:
+            score[s["id"]] += 1.0 * extra
+    ids = {s["id"] for s in d["songs"]}
+    return [i for i, v in score.most_common() if i in ids and v > 0][:n]
+
+
 def home():
     d, by_id, by_artist = lib_index()
     plays = read_plays()
@@ -1615,6 +1653,7 @@ def home():
         if s["jfp"] > counts.get(s["id"], 0):
             counts[s["id"]] = s["jfp"]
     return {"recentAlbums": recent, "topArtists": top_artists, "onRepeat": on_repeat, "mixes": mixes,
+            "topPlayed": top_played(d, by_artist, plays),
             "plays": len(plays), "counts": dict(counts)}
 
 

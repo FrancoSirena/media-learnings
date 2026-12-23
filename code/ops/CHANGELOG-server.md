@@ -320,3 +320,16 @@ Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-bac
   - Seeking doesn't work in the 23 ALAC songs, because the transcoded stream has no byte ranges.
   - Repeat isn't applied while casting.
   - Phone lock-screen controls don't control the speaker.
+
+## 2026-12-23 — Music app home: playlists first, Top played, "On its way" moved down
+
+- New order: quick tiles → **Your playlists** → Your mixes → **Top played** → top artists → Made for you → Recently added → On its way.
+- Your playlists are big cards: a 2×2 collage of album covers, the first three artists, the song count, and a shuffle button.
+- Top played (`top_played()` in server.py) replaces "On repeat" and holds 40 songs. Its score combines:
+  - the Spotify top-50 tracks, matched to your library by artist and title (the original album is preferred). This part fades with a 90-day half-life from the snapshot date, like `taste()`;
+  - plays in this app of 30 s or more (45-day half-life);
+  - plays from other Jellyfin apps.
+
+  "Play all" plays it in order.
+- Fixed a bug: `taste()` read the Spotify keys `tracks_*_term`, but the snapshot only has `tracks_long`. Spotify top tracks were never counted in taste before.
+- Checked in WebKit: section order, Play all (40 songs), the playlist shuffle button, and a tap on song 9 under "more" (it plays song 9).
