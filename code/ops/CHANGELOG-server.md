@@ -268,5 +268,5 @@ Tropicália (Mutantes, Gil, Tom Zé, Novos Baianos, Macalé) · MPB (Milton, Bel
 Sérgio Sampaio, Erasmo) · Samba & Samba Rock (Cartola, Jorge Ben Jor, Clube do Balanço, Los Sebosos Postizos) ·
 Soul & Groove BR (Tim Maia, Di Melo, João Donato, Guilherme Lamounier, Criolo) · Rock Psicodélico BR 70s (Secos &
 Molhados, Arnaldo Baptista, Casa das Máquinas, Ave Sangria, Flaviola, Marconi Notaro) · Manguebeat & Nordeste ·
-Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 500 songs; back-to-back check uses normalised artist names
+Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-back check uses normalised artist names
 (the library spells some artists several ways).
