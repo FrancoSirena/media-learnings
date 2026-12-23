@@ -346,3 +346,11 @@ Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-bac
   - Each app keeps the same sources it had. A fresh sync logged 0 errors.
   - The settings before the change are in ops/prowlarr-tags-before-2026-12-23.json.
 - **Grafana Problems panel**: now excludes `trivy` and Docker's auto-named `adjective_noun` containers. Yesterday's Trivy report had put 366 lines there. No real container uses an underscore. Name future scan containers `--name trivy`.
+
+## 2026-12-23 — Size caps, Lidarr image, Docker cleanup
+
+- The 4K caps were already in place (all *-2160p qualities max 150 MB/min, set 2026-12-17). The biggest files were grabbed before that: Michael (Remux, 89 GB), Oppenheimer (67), Home Alone 2 (38), Fight Club (35), Home Alone (31).
+- Radarr Bluray-1080p (was unlimited) and Remux-1080p (was 200) are now max 150 / preferred 140 MB/min, the same as 4K. The bulk `PUT /qualitydefinition/update` returned OK but changed nothing; a PUT per id worked. Backup: ops/radarr_qualitydefinition.backup-2026-12-23.json.
+- Lidarr was recreated on the pulled image (840da67c4cb3, Lidarr 3.1.6.5079). Login redirect, API key and no-key 401 all checked. Trivy still finds 10 CRITICAL and 171 HIGH fixable issues in it (.NET), waiting on a LinuxServer update.
+- `docker image prune -a`: removed trivy, jellyseerr, overseerr, qb-port-sync and the old Lidarr image. The root filesystem went from 41 GB to 37 GB used. Docker's "12.5 GB reclaimable" figure was wrong. All 23 containers are running.
+- System disk: ubuntu-vg is on the 474 GB internal NVMe. ubuntu-lv uses 100 GB and fast uses 200 GB, which leaves 174 GB unallocated. The root filesystem can be grown online with `lvextend -r`.
