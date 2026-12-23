@@ -333,3 +333,16 @@ Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-bac
   "Play all" plays it in order.
 - Fixed a bug: `taste()` read the Spotify keys `tracks_*_term`, but the snapshot only has `tracks_long`. Spotify top tracks were never counted in taste before.
 - Checked in WebKit: section order, Play all (40 songs), the playlist shuffle button, and a tap on song 9 under "more" (it plays song 9).
+
+## 2026-12-23 — Log noise cleanup
+
+- **Jellyfin cover errors** (about 120 a day): the 12 tracks of Jorge Ben Jor's *Samba Esquema Novo* had JPEG covers labelled `image/png`, so Jellyfin's ffmpeg failed on every scan.
+  - `ops/fix_cover_mime.py` (mutagen 1.47, run in a throwaway python:3.12-slim container) scanned all 2,253 MP3/FLAC files. Only these 12 were bad.
+  - Fixed with `--fix`, which only rewrites the MIME label; file sizes are unchanged and the audio decodes cleanly.
+  - Backup in /mnt/fast/backups/samba-esquema-novo-2026-12-23.
+  - After a Jellyfin album refresh: 12/12 tracks have covers, and the error is gone.
+- **Prowlarr sync errors** (every 6 h): LimeTorrents was pushed to Radarr and Lidarr, and BeTor to Lidarr, and those apps rejected them ("no results in configured categories").
+  - New tags: `to-radarr` on 1337x, BeTor, Nyaa, TPB and YTS; `to-lidarr` on 1337x, Nyaa and TPB. The Radarr and Lidarr app entries carry those tags. Sonarr is untagged, so it still gets everything.
+  - Each app keeps the same sources it had. A fresh sync logged 0 errors.
+  - The settings before the change are in ops/prowlarr-tags-before-2026-12-23.json.
+- **Grafana Problems panel**: now excludes `trivy` and Docker's auto-named `adjective_noun` containers. Yesterday's Trivy report had put 366 lines there. No real container uses an underscore. Name future scan containers `--name trivy`.

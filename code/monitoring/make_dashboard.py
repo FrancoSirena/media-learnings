@@ -133,7 +133,7 @@ panels.append({"type": "logs", "title": "Problems (all containers)", "datasource
                "gridPos": {"x": 0, "y": y[0], "w": 24, "h": 10},
                "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True},
                "targets": [{"refId": "A", "datasource": L,
-                            "expr": '{container_name=~".+", container_name!~"loki|otelcol|grafana|prometheus"} |~ "(?i)(error|fail|exception|traceback|unhealthy|WIFI BAD|degraded)" !~ "(?i)(level=info|\\\\[INF\\\\])"'}]})
+                            "expr": '{container_name=~".+", container_name!~"loki|otelcol|grafana|prometheus|trivy|[a-z]+_[a-z]+"} |~ "(?i)(error|fail|exception|traceback|unhealthy|WIFI BAD|degraded)" !~ "(?i)(level=info|\\\\[INF\\\\])"'}]})
 y[0] += 10
 panels.append({"type": "logs", "title": "Ops scripts (watchdog, Wi-Fi monitor, download doctor, tracker)", "datasource": L,
                "gridPos": {"x": 0, "y": y[0], "w": 24, "h": 10},
