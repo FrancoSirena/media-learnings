@@ -258,3 +258,15 @@ Classic & Prog Rock 50, Heavy 40, Alt, Punk & Indie 40, Latin Grooves 30 (355 so
 Spotify artists not in the library yet: Jorge Drexler, Ten Years After, Silvana Estrada, Tom Ribeira, Polyphia,
 Glass Beams, Banda Eddie, Khruangbin, CCR, Focus, Black Sabbath, Edu Falaschi, Cuba Vista, Dire Straits, The Doors,
 The Rolling Stones, Fabrizio, ELP, Santana, Lô Borges, Paul McCartney, Love.
+
+## 2026-12-23 Playlists v2: split by scene (feedback: Led Zeppelin + Beatles never together)
+
+The 8 lists were replaced by 13, each artist in one list:
+BR Metal (Sepultura, Angra) · Hard & Heavy (SOAD, RATM, AC/DC) · Blues, Hard & Prog Rock (Led Zeppelin, Jethro Tull,
+Canned Heat, Pink Floyd, Wolfmother) · Songwriters & Folk Rock (Beatles, Rodriguez, Neil Young, J.J. Cale) ·
+Tropicália (Mutantes, Gil, Tom Zé, Novos Baianos, Macalé) · MPB (Milton, Belchior, Chico Buarque, João Bosco,
+Sérgio Sampaio, Erasmo) · Samba & Samba Rock (Cartola, Jorge Ben Jor, Clube do Balanço, Los Sebosos Postizos) ·
+Soul & Groove BR (Tim Maia, Di Melo, João Donato, Guilherme Lamounier, Criolo) · Rock Psicodélico BR 70s (Secos &
+Molhados, Arnaldo Baptista, Casa das Máquinas, Ave Sangria, Flaviola, Marconi Notaro) · Manguebeat & Nordeste ·
+Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 500 songs; back-to-back check uses normalised artist names
+(the library spells some artists several ways).

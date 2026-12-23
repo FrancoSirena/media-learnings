@@ -91,19 +91,20 @@ def ranked_songs(artist_key, display):
 
 PLAYLISTS = [
     ("Spotify Favourites", None, 60),
+    ("BR Metal", ["Sepultura", "Angra"], 35),
+    ("Hard & Heavy", ["System Of A Down", "Rage Against The Machine", "AC/DC"], 35),
+    ("Blues, Hard & Prog Rock", ["Led Zeppelin", "Jethro Tull", "Canned Heat", "Pink Floyd", "Wolfmother"], 45),
+    ("Songwriters & Folk Rock", ["The Beatles", "Rodriguez", "Neil Young", "J.J. Cale"], 45),
+    ("Tropicália", ["Os Mutantes", "Gilberto Gil", "Tom Zé", "Novos Baianos", "Jards Macalé"], 40),
+    ("MPB", ["Milton Nascimento", "Belchior", "Chico Buarque", "João Bosco", "Sérgio Sampaio", "Erasmo Carlos"], 40),
+    ("Samba & Samba Rock", ["Cartola", "Jorge Ben Jor", "Clube do Balanço", "Los Sebosos Postizos"], 35),
+    ("Soul & Groove BR", ["Tim Maia", "Di Melo", "João Donato", "Guilherme Lamounier", "Criolo"], 35),
+    ("Rock Psicodélico BR 70s", ["Secos & Molhados", "Arnaldo Baptista", "Casa Das Máquinas", "Ave Sangria",
+                                 "Flaviola e o Bando do Sol", "Marconi Notaro"], 40),
     ("Manguebeat & Nordeste", ["Chico Science", "Nação Zumbi", "BaianaSystem", "Otto", "Cordel do Fogo Encantado",
                                "Alceu Valença"], 40),
-    ("Brasil Psicodélico 70s", ["Os Mutantes", "Arnaldo Baptista", "Secos & Molhados", "Novos Baianos", "Casa Das Máquinas",
-                                "Guilherme Lamounier", "Ave Sangria", "Flaviola e o Bando do Sol", "Tom Zé", "Jards Macalé",
-                                "Sérgio Sampaio", "Marconi Notaro"], 45),
-    ("MPB & Samba Soul", ["Jorge Ben Jor", "Tim Maia", "Di Melo", "Erasmo Carlos", "João Donato", "Clube do Balanço",
-                          "Gilberto Gil", "Milton Nascimento", "João Bosco", "Belchior", "Cartola", "Chico Buarque",
-                          "Criolo"], 50),
-    ("Classic & Prog Rock", ["The Beatles", "Pink Floyd", "Led Zeppelin", "Jethro Tull", "Neil Young", "Canned Heat",
-                             "J.J. Cale", "Rodriguez"], 50),
-    ("Heavy", ["Sepultura", "System Of A Down", "Rage Against The Machine", "Angra", "AC/DC", "Wolfmother"], 40),
     ("Alt, Punk & Indie", ["Green Day", "The Strokes", "Primal Scream", "Os Replicantes"], 40),
-    ("Latin Grooves", ["Bad Bunny", "Francisco, el Hombre", "Los Sebosos Postizos"], 30),
+    ("Latin Grooves", ["Bad Bunny", "Francisco, el Hombre"], 30),
 ]
 
 
