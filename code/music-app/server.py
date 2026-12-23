@@ -528,6 +528,20 @@ def live_mismatch(x, w):
     return any(t.lower() == "live" for t in sec) and not LIVE_RX.search(w["album"])
 
 
+def names_match(w_name, a_name):
+    """Same artist name (raw names), allowing containment ("Chico Science" / "Chico Science & Nação Zumbi") and short
+    forms word by word ("Edu Falaschi" / "Eduardo Falaschi"): same word count, each word a prefix of the other, one equal."""
+    wa, an = norm(w_name), norm(a_name)
+    if not wa or not an:
+        return False
+    if wa == an or (len(wa) >= 4 and (wa in an or an in wa)):
+        return True
+    words = lambda n: re.findall(r"[0-9a-z]+", "".join(c for c in unicodedata.normalize("NFKD", n.lower()) if not unicodedata.combining(c)))
+    x, y = words(w_name), words(a_name)
+    return (len(x) == len(y) > 1 and all(len(min(p, q, key=len)) >= 3 and (p.startswith(q) or q.startswith(p)) for p, q in zip(x, y))
+            and any(p == q for p, q in zip(x, y)))
+
+
 def album_candidates(w):
     """Ask Lidarr (MusicBrainz) which release this request means. The artist comes from the album,
     so 'Rodriguez - Cold Fact' finds Sixto Rodriguez (not another Rodriguez) and
@@ -543,7 +557,7 @@ def album_candidates(w):
             an = norm((r.get("artist") or {}).get("artistName"))
             if not an or norm_album(r.get("title")) != target or live_mismatch(r, w):
                 continue
-            if not (an == wa or (len(wa) >= 4 and (wa in an or an in wa))):
+            if not names_match(w["artist"], (r.get("artist") or {}).get("artistName")):
                 continue
             if r["foreignAlbumId"] not in seen:
                 seen.add(r["foreignAlbumId"]); out.append(r)

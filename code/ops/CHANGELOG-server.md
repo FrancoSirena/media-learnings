@@ -270,3 +270,19 @@ Soul & Groove BR (Tim Maia, Di Melo, João Donato, Guilherme Lamounier, Criolo) 
 Molhados, Arnaldo Baptista, Casa das Máquinas, Ave Sangria, Flaviola, Marconi Notaro) · Manguebeat & Nordeste ·
 Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-back check uses normalised artist names
 (the library spells some artists several ways).
+
+## 2026-12-23 BR Metal bands requested; playlists update themselves nightly
+
+- Requested via the music app: Viper (Soldiers of Sunrise, Theatre of Fate), Shaman (Ritual, Reason, the latter not
+  on Deezer), Andre Matos (Time to Be Free), Edu Falaschi (Vera Cruz), Soulfly (Soulfly, Primitive), Cavalera
+  Conspiracy (Inflikted). BR Metal list now: Sepultura, Angra, Viper, Shaman, Andre Matos, Edu Falaschi, Soulfly,
+  Cavalera Conspiracy (each joins when its music is in the library).
+- music-app fix (backup server.py.bak-2026-12-23): Edu Falaschi was "not found" because MusicBrainz calls him
+  "Eduardo Falaschi". names_match() in album_candidates now also accepts word-by-word short forms (same word
+  count, each word a prefix, one word equal), only together with an exact album-title match. Note: the app's norm()
+  removes spaces, so the word check must use the raw names (the first version compared normed strings and failed).
+- ops/playlists/sync_playlists.py, cron 45 3 * * * (04:45 Amsterdam), log ops/playlists/sync.log: exports the
+  library, rebuilds the 13 lists, writes them to Jellyfin and the music app (which has its own playlists, keyed by
+  Jellyfin ids). Keeps hand edits: songs you add are appended, generated songs you remove stay out (state.json
+  holds the last generated list). Tested: removed Toxicity + added a Green Day song by hand, sync kept both edits;
+  reverted, sync restored the generated list. Deezer top songs cached 30 days.

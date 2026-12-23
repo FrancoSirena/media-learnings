@@ -1,10 +1,11 @@
 """Build Jellyfin playlists from the Spotify taste snapshot + what is in the library.
 Song choice per artist: Spotify top tracks first, then the artist's Deezer top songs, then studio-album tracks.
 Usage: python3 make_playlists.py [--create]"""
-import json, re, sys, unicodedata, urllib.request, urllib.parse, collections, random
+import json, os, re, sys, time, unicodedata, urllib.request, urllib.parse, collections
 
-sys.path.insert(0, "/tmp")
-lib = json.load(open("/tmp/jflib.json"))
+LIB = os.environ.get("JFLIB", "/tmp/jflib.json")
+DZ_CACHE = os.environ.get("DZ_CACHE", "/tmp/deezer_top_cache.json")
+lib = json.load(open(LIB))
 SP = json.load(open("/home/franco_sirena/streamnico/recs/spotify_history.json"))
 
 
@@ -17,7 +18,8 @@ def norm(s):
 ALIAS = {"ac dc": "ac dc", "acdc": "ac dc", "rodriguez": "rodriguez", "chico science nacao zumbi": "chico science",
          "neil young crazy horse": "neil young", "neil young promise of the real": "neil young",
          "gilberto gil gilberto gil": "gilberto gil", "secos molhados joao ricardo": "secos molhados",
-         "secos molhados joao ricado": "secos molhados", "j j cale eric clapton": "j j cale"}
+         "secos molhados joao ricado": "secos molhados", "j j cale eric clapton": "j j cale",
+         "eduardo falaschi": "edu falaschi"}
 
 
 def akey(a):
@@ -63,7 +65,18 @@ for k in ("artists_short_term", "artists_medium_term", "artists_long_term"):
     for i, a in enumerate(SP[k]["items"]):
         sp_rank[akey(a["name"])] = min(sp_rank.get(akey(a["name"]), 99), i)
 
-_dz = {}
+try:
+    _dzc = json.load(open(DZ_CACHE))
+except Exception:
+    _dzc = {}
+_dz = {k: v["top"] for k, v in _dzc.items() if time.time() - v["ts"] < 30 * 86400 and v["top"]}
+
+
+def save_dz_cache():
+    for k, v in _dz.items():
+        if k not in _dzc or _dzc[k]["top"] != v:
+            _dzc[k] = {"ts": time.time(), "top": v}
+    json.dump(_dzc, open(DZ_CACHE, "w"), ensure_ascii=False)
 
 
 def ranked_songs(artist_key, display):
@@ -91,7 +104,8 @@ def ranked_songs(artist_key, display):
 
 PLAYLISTS = [
     ("Spotify Favourites", None, 60),
-    ("BR Metal", ["Sepultura", "Angra"], 35),
+    ("BR Metal", ["Sepultura", "Angra", "Viper", "Shaman", "Andre Matos", "Edu Falaschi", "Soulfly",
+                  "Cavalera Conspiracy"], 50),
     ("Hard & Heavy", ["System Of A Down", "Rage Against The Machine", "AC/DC"], 35),
     ("Blues, Hard & Prog Rock", ["Led Zeppelin", "Jethro Tull", "Canned Heat", "Pink Floyd", "Wolfmother"], 45),
     ("Songwriters & Folk Rock", ["The Beatles", "Rodriguez", "Neil Young", "J.J. Cale"], 45),
