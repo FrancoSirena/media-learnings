@@ -243,3 +243,18 @@ Changes (backups *.bak-before-hardening-2026-12-22 / *.bak-before-login-2026-12-
 5. SSH: /etc/ssh/sshd_config.d/01-hardening.conf: no passwords, no keyboard-interactive, root key-only, no X11.
    Checked key-only login first; afterwards key works and password login is refused.
 Still open by choice: the music (8091), Watch (8092), recs (8090) apps and homepage (3000) have no login (LAN/tailnet only).
+
+## 2026-12-23 Jellyfin playlists from the Spotify taste snapshot
+
+ops/playlists/jflib.py exports the music library (Jellyfin API, token read from docker-compose.yml at runtime)
+to /tmp/jflib.json; ops/playlists/make_playlists.py builds the lists (dry run; the create step was a one-off
+POST /Playlists per list, then read back to check count and order).
+Song choice per artist: Spotify top tracks (recs/spotify_history.json, 2026-12-13) first, then the artist's Deezer
+top songs (public API, only artist names sent), then other studio tracks. Live, demo, remix and "edit" versions are
+skipped; of duplicates the studio/oldest version wins. Lists take turns between artists (never one artist twice in a
+row); each artist is in one genre list only (Spotify Favourites is the cross-section).
+Created: Spotify Favourites 60, Manguebeat & Nordeste 40, Brasil Psicodélico 70s 45, MPB & Samba Soul 50,
+Classic & Prog Rock 50, Heavy 40, Alt, Punk & Indie 40, Latin Grooves 30 (355 songs, 313 different).
+Spotify artists not in the library yet: Jorge Drexler, Ten Years After, Silvana Estrada, Tom Ribeira, Polyphia,
+Glass Beams, Banda Eddie, Khruangbin, CCR, Focus, Black Sabbath, Edu Falaschi, Cuba Vista, Dire Straits, The Doors,
+The Rolling Stones, Fabrizio, ELP, Santana, Lô Borges, Paul McCartney, Love.
