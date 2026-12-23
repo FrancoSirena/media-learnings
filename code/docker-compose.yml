@@ -228,6 +228,21 @@ services:
         condition: service_started
 
 
+  cast:
+    # Plays the music app queue on Google Cast speakers (Nest Mini, Nest Hub, soundbar).
+    # Host network: finding speakers needs mDNS. Only the music app calls it (token in .cast_token).
+    build: ./cast
+    image: streamnico-cast:1
+    container_name: cast
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./cast:/app:ro
+      - ./.cast_token:/secrets/cast_token:ro
+    command: ["python", "-u", "/app/caster.py"]
+
   music:
     image: python:3.12-slim
     container_name: music
@@ -244,6 +259,9 @@ services:
       - ./recs:/recs:ro
       - ./lidarr:/lidarr:ro
       - ./.deepseek_key:/secrets/deepseek_key:ro   # AI tie-breaker for album/folder matching
+      - ./.cast_token:/secrets/cast_token:ro       # talks to the cast service (play on speakers)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command: ["python", "-u", "/app/server.py"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8091/api/state\", timeout=5)"]

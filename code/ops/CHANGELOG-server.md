@@ -286,3 +286,37 @@ Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-bac
   Jellyfin ids). Keeps hand edits: songs you add are appended, generated songs you remove stay out (state.json
   holds the last generated list). Tested: removed Toxicity + added a Green Day song by hand, sync kept both edits;
   reverted, sync restored the generated list. Deezer top songs cached 30 days.
+
+## 2026-12-23 — Music app: Back always works, and play on speakers
+
+**Back button.** The old Back called `history.back()` only if `history.length > 1`. That count also includes forward pages and ignores what the browser can actually go back to, so on some paths nothing happened. I couldn't reproduce it in Chromium or WebKit. So instead of guessing the trigger, I made Back not depend on it:
+- Every page gets an index in `history.state`, and the app keeps its own list of pages in `sessionStorage`.
+- Back uses the browser's history when it can. If the page hasn't changed after 400 ms, it goes to the previous page itself.
+- With no history at all (the app opened straight onto a page), it goes to the tab you were last on.
+- Search keeps the query and the online results ("Find new music") for the session, so coming back shows them instantly, at the same scroll position.
+- Tested in WebKit (iPhone 13 profile): search → artist → album → back → back; a broken `history.back`; opening straight onto an artist page; a page reload.
+
+**Play on other devices.**
+- Network scan: Google Cast on the Nest Mini ("bedroom speaker"), Nest Hub ("Living Room Display") and the Samsung Q700B soundbar. AirPlay on the Samsung TV, the soundbar and the MacBook.
+- New `cast` service (`cast/caster.py`, pychromecast 14.1.1):
+  - Runs on the host network, because finding speakers needs mDNS.
+  - Its API is on :8094, guarded by a token in `.cast_token` (mode 600); requests without it get 403.
+  - Only the music app calls it, through `host.docker.internal`.
+  - The queue lives on the server, so it keeps playing when the phone sleeps.
+  - Finished and skipped songs are logged to `/api/play` like phone plays (`why: cast-*`).
+- Music app:
+  - New endpoints `/api/cast/{devices,status,queue,cmd}`.
+  - `/stream/<id>?mp3=1` has Jellyfin make an MP3. It's used for the 23 ALAC songs, which Cast can't play. The library is 2023 MP3, 218 FLAC, 23 AAC and 23 ALAC.
+- Phone:
+  - Now Playing has a speaker button: This device, the Cast devices, and AirPlay (Safari's own picker).
+  - While casting, the mini player says "On <device>". Play, pause, next, previous, seek and queue changes all go to the speaker, and there's a volume slider.
+  - Choosing "This device" stops the speaker and carries on locally at the same spot.
+- Tested on the Nest Hub at low volume, then the volume was restored:
+  - the queue moved to the next song by itself;
+  - the ALAC song played through the MP3 fallback;
+  - pause, seek, next and stop all worked, from the API and from the phone screens in WebKit.
+  - Test plays were removed from plays.jsonl.
+- Known limits:
+  - Seeking doesn't work in the 23 ALAC songs, because the transcoded stream has no byte ranges.
+  - Repeat isn't applied while casting.
+  - Phone lock-screen controls don't control the speaker.

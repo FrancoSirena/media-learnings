@@ -219,6 +219,9 @@ def build_library():
         img = s["Id"] if (s.get("ImageTags") or {}).get("Primary") else (
             s.get("AlbumId") if s.get("AlbumPrimaryImageTag") else "")
         ud = s.get("UserData") or {}
+        ms = (s.get("MediaSources") or [{}])[0]
+        ast = [x for x in ms.get("MediaStreams") or [] if x.get("Type") == "Audio"]
+        _fmt[s["Id"]] = ((ms.get("Container") or "").lower(), ((ast[0].get("Codec") if ast else "") or "").lower())
         song = {
             "id": s["Id"], "t": s.get("Name") or "", "a": artist, "ak": ak,
             "fa": ", ".join(s.get("Artists") or []) or artist,
@@ -881,6 +884,47 @@ def process_wants():
 
 # ---------------------------------------------------------------- Soulseek (slskd) fallback
 SLSKD = os.environ.get("SLSKD_URL", "http://gluetun:5030/api/v0")
+
+# ---------------------------------------------------------------- casting (cast/caster.py sidecar)
+CAST = os.environ.get("CAST_URL", "http://host.docker.internal:8094")
+try:
+    CAST_TOKEN = open("/secrets/cast_token").read().strip()
+except OSError:
+    CAST_TOKEN = ""
+_fmt = {}     # song id -> (container, codec), filled by build_library
+
+
+def cast_call(path, body=None):
+    if not CAST_TOKEN:
+        raise RuntimeError("Casting isn't set up")
+    req = urllib.request.Request(CAST + path, json.dumps(body).encode() if body is not None else None,
+                                 {"X-Cast-Token": CAST_TOKEN, "Content-Type": "application/json"})
+    try:
+        return json.load(urllib.request.urlopen(req, timeout=30))
+    except urllib.error.HTTPError as e:
+        try: msg = json.load(e).get("error")
+        except Exception: msg = str(e)
+        raise RuntimeError(msg)
+
+
+def cast_items(ids):
+    _, by_id, _ = lib_index()
+    out = []
+    for i in ids:
+        s = by_id.get(i)
+        if not s:
+            continue
+        cont, codec = _fmt.get(i, ("mp3", "mp3"))
+        if codec in ("mp3", "flac", "aac", "vorbis", "opus"):
+            path, ctype = "/stream/" + i, {"mp3": "audio/mpeg", "flac": "audio/flac", "aac": "audio/mp4",
+                                           "vorbis": "audio/ogg", "opus": "audio/ogg"}[codec]
+        else:   # ALAC and anything else Cast can't decode: Jellyfin makes an MP3
+            path, ctype = "/stream/" + i + "?mp3=1", "audio/mpeg"
+        img = s.get("img") or ""
+        out.append({"id": i, "path": path, "ctype": ctype, "title": s["t"], "artist": s.get("fa") or s["a"],
+                    "album": s["al"], "img": ("/dzcover?q=" + img[3:]) if img.startswith("dz:") else ("/img/" + img + "?s=600") if img else "",
+                    "dur": s["d"]})
+    return out
 SLSKD_SECRET = os.environ.get("SLSKD_SECRET", "/secrets/slskd.json")
 SLSK_DIR_LIDARR = "/data/complete/slskd"      # where Lidarr sees slskd's finished downloads
 AUDIO = (".mp3", ".flac", ".m4a", ".ogg")
@@ -1364,7 +1408,14 @@ class H(BaseHTTPRequestHandler):
         p, q = u.path, {k: v[0] for k, v in up.parse_qs(u.query).items()}
         if p.startswith("/stream/"):
             sid = re.sub(r"[^0-9a-f]", "", p[8:])
+            if q.get("mp3"):
+                return self.proxy("%s/Audio/%s/stream.mp3?audioCodec=mp3&audioBitRate=320000" % (JF, sid))
             return self.proxy("%s/Audio/%s/stream?static=true" % (JF, sid))
+        if p in ("/api/cast/devices", "/api/cast/status"):
+            try:
+                return self.send(200, cast_call(p[9:]))
+            except Exception as e:
+                return self.send(200, [] if p.endswith("devices") else {"device": None, "error": str(e)})
         if p.startswith("/img/"):
             iid = re.sub(r"[^0-9a-f]", "", p[5:])
             s = int(q.get("s", "300"))
@@ -1453,6 +1504,24 @@ class H(BaseHTTPRequestHandler):
     def route_post(self):
         p = up.urlparse(self.path).path
         b = self.body()
+        if p == "/api/cast/queue":
+            # {device, ids (in play order), pos, t, force}
+            items = cast_items(b.get("ids") or [])
+            ids = [x["id"] for x in items]
+            want = (b.get("ids") or [None])[int(b.get("pos") or 0)] if b.get("ids") else None
+            if not items:
+                return self.send(400, {"error": "Nothing to play"})
+            pos = ids.index(want) if want in ids else 0
+            try:
+                return self.send(200, cast_call("/queue", {"device": b.get("device"), "items": items, "pos": pos,
+                                                           "t": b.get("t") or 0, "force": bool(b.get("force"))}))
+            except Exception as e:
+                return self.send(502, {"error": str(e)})
+        if p == "/api/cast/cmd":
+            try:
+                return self.send(200, cast_call("/cmd", {"op": b.get("op"), "v": b.get("v")}))
+            except Exception as e:
+                return self.send(502, {"error": str(e)})
         if p == "/api/play":
             # {id, secs, dur, a}: logged when a song ends or is left
             rec = {"ts": time.time(), "id": b.get("id"), "secs": round(float(b.get("secs", 0)), 1),

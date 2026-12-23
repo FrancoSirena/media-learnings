@@ -17,6 +17,10 @@ const I = {
   more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M5.3 8.3 12 15l6.7-6.7 1.4 1.4L12 17.8 3.9 9.7z"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15.7 3.3 7 12l8.7 8.7-1.4 1.4L4.2 12 14.3 1.9z"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v16h10V4H7zm5 1.5a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zm0 5.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>',
+  phone: '<svg viewBox="0 0 24 24"><path d="M8 1h8a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2zm0 2v18h8V3H8zm4 15a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>',
+  tv: '<svg viewBox="0 0 24 24"><path d="M3 4h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-8v2h4v2H7v-2h4v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v10h16V6H4z"/></svg>',
+  airplay: '<svg viewBox="0 0 24 24"><path d="M3 3h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3l-1.6-2H20V5H4v10h2.6L5 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm9 10 6 8H6l6-8z"/></svg>',
   chev: '<svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M9.7 4.3 17.4 12l-7.7 7.7-1.4-1.4 6.3-6.3-6.3-6.3z"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>',
@@ -90,9 +94,47 @@ const P = {
 const curId = () => P.queue[P.order[P.pos]];
 const cur = () => S.byId.get(curId());
 
+// ---- casting: the queue runs on the server (cast/caster.py), so it keeps going when the phone sleeps
+let CAST = JSON.parse(localStorage.cast || 'null');   // {id, name} while playing on a speaker
+let CS = null;                                        // last status from the speaker
+const casting = () => !!CAST;
+const isPlaying = () => casting() ? !!CS && !CS.ended && ['PLAYING', 'BUFFERING'].includes(CS.state) : !audio.paused;
+const curT = () => casting() ? (CS?.t || 0) : audio.currentTime;
+const curD = () => casting() ? (CS?.d || cur()?.d || 0) : (audio.duration || cur()?.d || 0);
+const orderIds = () => P.order.map(i => P.queue[i]);
+const errMsg = e => { try { return JSON.parse(e.message).error || e.message; } catch (x) { return e.message; } };
+async function castSend(force, t = 0) {
+  if (!CAST || !P.queue.length) return;
+  try { CS = await api('/api/cast/queue', { device: CAST.id, ids: orderIds(), pos: P.pos, t, force }); castApply(); }
+  catch (e) { toast(`Couldn't play on ${CAST.name}: ${errMsg(e)}`); }
+}
+async function castCmd(op, v) {
+  try { CS = await api('/api/cast/cmd', { op, v }); castApply(); } catch (e) { toast(errMsg(e)); }
+}
+function castApply() {
+  if (!CAST || !CS) return;
+  if (CS.device === CAST.id && CS.ids?.length) {
+    if (CS.ids.join() !== orderIds().join()) {          // queue changed elsewhere (another phone, the Mac): follow it
+      P.queue = CS.ids.filter(id => S.byId.has(id)); P.order = P.queue.map((_, i) => i); P.shuffle = false;
+      P.pos = Math.max(0, P.queue.indexOf(CS.ids[CS.pos])); updateNow(); savePlayer(); renderQueue();
+    } else if (CS.pos !== P.pos && CS.pos >= 0) { P.pos = CS.pos; updateNow(); savePlayer(); renderQueue(); }
+  }
+  updatePlayState(); progress(curT(), curD());
+}
+async function castPoll() {
+  if (!CAST || document.visibilityState !== 'visible') return;
+  try { CS = await api('/api/cast/status'); castApply(); } catch (e) { }
+}
+setInterval(castPoll, 1000);
+function progress(t, d) {
+  const pct = d ? (t / d * 100) : 0;
+  $('#mini .mini-prog i').style.width = pct + '%';
+  if (npOpen && !seeking) { const r = $('#np .seek input'); if (r) { r.max = d || 1; r.value = t; r.style.setProperty('--p', pct + '%'); $('#np .t0').textContent = fmt(t); $('#np .t1').textContent = '-' + fmt(d - t); } }
+}
+
 function savePlayer() {
   try {
-    localStorage.np = JSON.stringify({ q: P.queue, o: P.order, p: P.pos, sh: P.shuffle, r: P.repeat, f: P.from, fh: P.fromHref, t: audio.currentTime || 0 });
+    localStorage.np = JSON.stringify({ q: P.queue, o: P.order, p: P.pos, sh: P.shuffle, r: P.repeat, f: P.from, fh: P.fromHref, t: curT() || 0 });
   } catch (e) { }
 }
 function restorePlayer() {
@@ -106,7 +148,7 @@ function restorePlayer() {
 }
 
 function logListen(why) {
-  const s = cur(); if (!s || P.logged || P.listened < 3) return;
+  const s = cur(); if (!s || P.logged || P.listened < 3 || casting()) return;   // the speaker logs its own plays
   P.logged = true;
   const body = JSON.stringify({ id: s.id, secs: P.listened, dur: s.d, a: s.a, why });
   try { fetch('/api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }); } catch (e) { }
@@ -115,6 +157,12 @@ function logListen(why) {
 function load(autoplay = true, startAt = 0) {
   const s = cur(); if (!s) return;
   P.listened = 0; P.logged = false; P.lastT = startAt;
+  if (casting()) {
+    if (!audio.paused) audio.pause();
+    stopPreview(); updateNow(); savePlayer();
+    if (autoplay) castSend(true, startAt); else castPoll();
+    return;
+  }
   audio.src = '/stream/' + s.id;
   if (startAt) audio.addEventListener('loadedmetadata', () => { audio.currentTime = startAt; }, { once: true });
   if (autoplay) audio.play().catch(() => { });
@@ -143,7 +191,7 @@ function setShuffle(on) {
   P.shuffle = on;
   if (on) { P.order = [ci, ...shuffleArr(P.queue.map((_, i) => i).filter(i => i !== ci))]; P.pos = 0; }
   else { P.order = P.queue.map((_, i) => i); P.pos = ci; }
-  updateNow(); savePlayer();
+  updateNow(); savePlayer(); if (casting()) castSend(false);
 }
 function next(auto) {
   if (!P.queue.length) return;
@@ -151,17 +199,22 @@ function next(auto) {
   if (auto && P.repeat === 'one') { audio.currentTime = 0; P.listened = 0; P.logged = false; audio.play(); return; }
   if (P.pos + 1 < P.order.length) P.pos++;
   else if (P.repeat === 'all') { if (P.shuffle) P.order = shuffleArr(P.order); P.pos = 0; }
-  else { audio.pause(); audio.currentTime = 0; updateNow(); return; }
+  else { if (casting()) return; audio.pause(); audio.currentTime = 0; updateNow(); return; }
   load(true);
 }
 function prev() {
   if (!P.queue.length) return;
-  if (audio.currentTime > 4 || P.pos === 0) { audio.currentTime = 0; return; }
+  if (curT() > 4 || P.pos === 0) { if (casting()) castCmd('seek', 0); else audio.currentTime = 0; return; }
   logListen('back');
   P.pos--; load(true);
 }
 function toggle() {
   if (!P.queue.length) return;
+  if (casting()) {
+    if (!CS?.device || CS.ended || CS.state === 'IDLE') castSend(true, CS && !CS.ended ? CS.t : 0);
+    else castCmd(isPlaying() ? 'pause' : 'play');
+    return;
+  }
   if (audio.paused) { stopPreview(); audio.play().catch(() => { }); } else audio.pause();
 }
 function insertNext(ids) {
@@ -169,22 +222,21 @@ function insertNext(ids) {
   if (!P.queue.length) return playList(ids, 0, { from: 'Queue' });
   const base = P.queue.length; P.queue.push(...ids);
   P.order.splice(P.pos + 1, 0, ...ids.map((_, i) => base + i));
-  toast(ids.length > 1 ? `${ids.length} songs play next` : 'Plays next'); savePlayer(); renderQueue(); if (npOpen && !npQueue) renderNP();
+  toast(ids.length > 1 ? `${ids.length} songs play next` : 'Plays next'); savePlayer(); if (casting()) castSend(false); renderQueue(); if (npOpen && !npQueue) renderNP();
 }
 function addToQueue(ids) {
   ids = ids.filter(id => S.byId.has(id)); if (!ids.length) return;
   if (!P.queue.length) return playList(ids, 0, { from: 'Queue' });
   const base = P.queue.length; P.queue.push(...ids);
   P.order.push(...ids.map((_, i) => base + i));
-  toast(ids.length > 1 ? `Added ${ids.length} songs to queue` : 'Added to queue'); savePlayer(); renderQueue(); if (npOpen && !npQueue) renderNP();
+  toast(ids.length > 1 ? `Added ${ids.length} songs to queue` : 'Added to queue'); savePlayer(); if (casting()) castSend(false); renderQueue(); if (npOpen && !npQueue) renderNP();
 }
 
 audio.addEventListener('timeupdate', () => {
+  if (casting()) return;
   const t = audio.currentTime, d = audio.duration || cur()?.d || 0;
   const dt = t - P.lastT; if (dt > 0 && dt < 2) P.listened += dt; P.lastT = t;
-  const pct = d ? (t / d * 100) : 0;
-  $('#mini .mini-prog i').style.width = pct + '%';
-  if (npOpen && !seeking) { const r = $('#np .seek input'); if (r) { r.max = d || 1; r.value = t; r.style.setProperty('--p', pct + '%'); $('#np .t0').textContent = fmt(t); $('#np .t1').textContent = '-' + fmt(d - t); } }
+  progress(t, d);
   if ('mediaSession' in navigator && d && Math.floor(t) % 5 === 0) { try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(t, d), playbackRate: 1 }); } catch (e) { } }
   if (Math.floor(t) % 10 === 0) savePlayer();
 });
@@ -203,10 +255,10 @@ window.addEventListener('pagehide', () => { savePlayer(); logListen('close'); })
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession;
   ms.setActionHandler('play', () => toggle());
-  ms.setActionHandler('pause', () => audio.pause());
+  ms.setActionHandler('pause', () => casting() ? castCmd('pause') : audio.pause());
   ms.setActionHandler('nexttrack', () => next(false));
   ms.setActionHandler('previoustrack', () => prev());
-  try { ms.setActionHandler('seekto', e => { audio.currentTime = e.seekTime; }); } catch (e) { }
+  try { ms.setActionHandler('seekto', e => { if (casting()) castCmd('seek', e.seekTime); else audio.currentTime = e.seekTime; }); } catch (e) { }
 }
 
 // dominant-ish colour of the cover for the mini player / now playing background
@@ -229,7 +281,7 @@ function coverColor(src, cb) {
 }
 
 function updatePlayState() {
-  const playing = !audio.paused;
+  const playing = isPlaying();
   $$('[data-act="toggle"]').forEach(b => { if (!b.classList.contains('keep')) b.innerHTML = playing ? I.pause : I.play; });
   $('#np').classList.toggle('paused', !playing);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
@@ -239,7 +291,8 @@ function updateNow() {
   if (!s) { mini.hidden = true; return; }
   mini.hidden = false;
   $('img', mini).src = img(s.img, 120) || PH;
-  $('b', mini).textContent = s.t; $('small', mini).textContent = s.fa || s.a;
+  $('b', mini).textContent = s.t; $('small', mini).textContent = casting() ? 'On ' + CAST.name : (s.fa || s.a);
+  mini.classList.toggle('cast', casting());
   coverColor(img(s.img, 60), c => { document.documentElement.style.setProperty('--mc', c); });
   $$('.row.on').forEach(r => r.classList.remove('on'));
   $$(`.row[data-id="${s.id}"]`).forEach(r => r.classList.add('on'));
@@ -349,7 +402,8 @@ V.discover = async () => {
   return html;
 };
 
-let searchQ = '';
+let searchQ = sessionStorage.searchQ || '';
+const onlineCache = new Map();   // query -> online results, so Back shows them instantly
 V.search = async () => {
   return `<div class="search"><label>${I.search}<input id="q" type="search" placeholder="Artists, songs, albums" autocomplete="off" autocorrect="off" spellcheck="false" value="${esc(searchQ)}"></label></div><div id="sres">${searchResults(searchQ)}</div>`;
 };
@@ -373,19 +427,27 @@ function searchResults(q) {
 }
 let searchT, searchSeq = 0;
 function onSearchInput(e) {
-  searchQ = e.target.value;
+  searchQ = e.target.value; try { sessionStorage.searchQ = searchQ; } catch (x) { }
   $('#sres').innerHTML = searchResults(searchQ);
   clearTimeout(searchT);
   const q = searchQ.trim(); if (q.length < 2 || ownedOnly) { $('#online')?.remove(); return; }
   const seq = ++searchSeq;
+  if (onlineCache.has(q)) return renderOnline(onlineCache.get(q));
   searchT = setTimeout(async () => {
     const r = await api('/api/search?q=' + encodeURIComponent(q)).catch(() => null);
     if (seq !== searchSeq || !$('#online')) return;
+    if (r) { onlineCache.set(q, r); if (onlineCache.size > 30) onlineCache.delete(onlineCache.keys().next().value); }
+    renderOnline(r);
+  }, 350);
+}
+function renderOnline(r) {
+  {
+    if (!$('#online')) return;
     if (!r || (!r.artists.length && !r.albums.length)) { $('#online').innerHTML = ''; return; }
     $('#online').innerHTML = `<h2>Find new music</h2>` +
       r.artists.map(a => `<a class="row" href="#/artist/${encodeURIComponent(a.name)}?dz=${a.dz}">${cover(a.pic, 'cv round')}<span class="tx"><b>${esc(a.name)}</b><small>${a.owned ? 'In your library' : 'Artist · ' + (a.fans || 0).toLocaleString() + ' fans'}</small></span>${I.chev}</a>`).join('') +
       shelf('Albums', r.albums.map(a => `<a class="card" href="#/dzalbum/${a.dz}">${cover(a.cover, 'art')}<b>${esc(a.t)}</b><small>${esc(a.artist)}</small></a>`).join(''));
-  }, 350);
+  }
 }
 
 let libTab = localStorage.libTab || 'playlists';
@@ -508,14 +570,38 @@ V.genre = async (g) => {
 // ------------------------------------------------------------------ router
 const scrollPos = {};
 let renderSeq = 0;
+// Every in-app page gets an index in history.state, so Back knows where it came from.
+// If the browser's own history can't go back (fresh launch, iOS home-screen app), we navigate there ourselves.
+let NAV = JSON.parse(sessionStorage.nav || '[]'), navI = -1;
+function navTrack() {
+  const st = history.state;
+  if (st && typeof st.navI === 'number') navI = st.navI;
+  else { navI = navI + 1; NAV = NAV.slice(0, navI); try { history.replaceState({ navI }, ''); } catch (e) { } }
+  NAV[navI] = location.hash || '#/';
+  try { sessionStorage.nav = JSON.stringify(NAV); } catch (e) { }
+}
+const TAB_ROOT = { home: '#/', discover: '#/discover', search: '#/search', library: '#/library' };
+function goBack() {
+  const prevH = navI > 0 ? NAV[navI - 1] : null;
+  if (prevH) {
+    const before = location.href;
+    history.back();
+    setTimeout(() => { if (location.href === before) location.hash = prevH; }, 400);
+  } else {
+    const root = TAB_ROOT[sessionStorage.tab] || '#/';
+    location.hash = root !== (location.hash || '#/') ? root : '#/';
+  }
+}
 async function route() {
   const seq = ++renderSeq;
+  navTrack();
   const hash = location.hash || '#/';
   const [pathPart, qs] = hash.slice(1).split('?');
   const parts = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(qs || '');
   const tab = { discover: 'discover', search: 'search', library: 'library', playlist: 'library' }[parts[0]] || (parts.length ? '' : 'home');
-  const activeTab = tab || $('#tabs a.on')?.dataset.tab || 'home';
+  const activeTab = tab || sessionStorage.tab || $('#tabs a.on')?.dataset.tab || 'home';
+  if (tab) sessionStorage.tab = tab;
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === activeTab));
   const view = $('#view');
   const fn = { '': V.home, discover: V.discover, search: V.search, library: V.library, album: V.album, artist: V.artist, dzalbum: V.dzalbum, playlist: V.playlist, genre: V.genre }[parts[0] || ''];
@@ -529,8 +615,8 @@ async function route() {
     if (seq !== renderSeq) return;
     view.innerHTML = topbar('') + `<div class="empty"><b>Couldn't load this</b>${esc(e.message)}<br><br><button class="btn" data-act="reload">Try again</button></div>`;
   }
-  window.scrollTo(0, scrollPos[hash] || 0);
   if (parts[0] === 'search') { const q = $('#q'); q.addEventListener('input', onSearchInput); if (!searchQ) q.focus(); else onSearchInput({ target: q }); }
+  window.scrollTo(0, scrollPos[hash] || 0);
   $$('details.grp[data-g]').forEach(d => d.addEventListener('toggle', () => {
     const open = new Set(JSON.parse(localStorage.openGenres || '[]')); const g = d.dataset.g;
     if (d.open) { open.add(g); if (!d.querySelector('.row')) { const list = S.songs.filter(s => (s.g || 'Other') === g).sort((a, b) => a.a.localeCompare(b.a) || a.al.localeCompare(b.al) || a.n - b.n); d.insertAdjacentHTML('beforeend', songRows(list, { from: g + ' songs' })); } }
@@ -554,19 +640,20 @@ function closeNP() { if (!npOpen) return; npOpen = false; npQueue = false; $('#n
 })();
 function renderNP() {
   const s = cur(); if (!s) return;
-  const d = audio.duration || s.d, t = audio.currentTime;
+  const d = curD(), t = curT();
   $('#np').innerHTML = `<div class="np-bg"></div><div class="np-in">
     <div class="np-top"><button class="ib" data-act="closeNP" aria-label="Close">${I.down}</button><a class="from" ${P.fromHref ? `href="${esc(P.fromHref)}" data-act="closeNP"` : ''}>Playing from<b>${esc(P.from || 'your library')}</b></a><button class="ib" data-act="songMenu" data-id="${s.id}" data-np="1" aria-label="More">${I.more}</button></div>
     ${npQueue ? `<div class="np-q" id="npq"></div>` : `<div class="np-art">${cover(img(s.img, 800), '', s.al)}</div>`}
     <div class="np-meta"><span class="tx"><b>${esc(s.t)}</b><a href="#/artist/${encodeURIComponent(s.a)}" data-act="closeNP">${esc(s.fa || s.a)}</a></span><button class="ib${isLiked(s.id) ? ' on' : ''}" data-act="like" data-id="${s.id}" aria-label="Like">${isLiked(s.id) ? I.heart : I.heartO}</button></div>
     <div class="seek"><input type="range" min="0" max="${d || 1}" step="0.1" value="${t}" aria-label="Seek" style="--p:${d ? t / d * 100 : 0}%"><div class="times"><span class="t0">${fmt(t)}</span><span class="t1">-${fmt(d - t)}</span></div></div>
-    <div class="ctrls"><button class="ib sm${P.shuffle ? ' on' : ''}" data-act="shuffle" aria-label="Shuffle">${I.shuffle}</button><button class="ib" data-act="prev" aria-label="Previous">${I.prev}</button><button class="big" data-act="toggle" aria-label="Play or pause">${audio.paused ? I.play : I.pause}</button><button class="ib" data-act="next" aria-label="Next">${I.next}</button><button class="ib sm${P.repeat !== 'off' ? ' on' : ''}" data-act="repeat" aria-label="Repeat">${P.repeat === 'one' ? I.repeat1 : I.repeat}</button></div>
+    <div class="ctrls"><button class="ib sm${P.shuffle ? ' on' : ''}" data-act="shuffle" aria-label="Shuffle">${I.shuffle}</button><button class="ib" data-act="prev" aria-label="Previous">${I.prev}</button><button class="big" data-act="toggle" aria-label="Play or pause">${isPlaying() ? I.pause : I.play}</button><button class="ib" data-act="next" aria-label="Next">${I.next}</button><button class="ib sm${P.repeat !== 'off' ? ' on' : ''}" data-act="repeat" aria-label="Repeat">${P.repeat === 'one' ? I.repeat1 : I.repeat}</button></div>
+    ${casting() ? `<button class="castpill" data-act="devices">${I.speaker}<span>Playing on <b>${esc(CAST.name)}</b></span></button>` : ''}
     ${npQueue ? '' : upNextPeek()}
-    <div class="np-bot"><a class="ib" href="#/album/${encodeURIComponent(s.alk)}" data-act="closeNP" aria-label="Go to album">${I.album}</a><button class="ib" data-act="addToPlaylist" data-id="${s.id}" aria-label="Add to playlist">${I.listAdd}</button><button class="ib${npQueue ? ' act' : ''}" data-act="npQueue" aria-label="Queue">${I.queue}</button></div>
+    <div class="np-bot"><a class="ib" href="#/album/${encodeURIComponent(s.alk)}" data-act="closeNP" aria-label="Go to album">${I.album}</a><button class="ib" data-act="addToPlaylist" data-id="${s.id}" aria-label="Add to playlist">${I.listAdd}</button><button class="ib${casting() ? ' act' : ''}" data-act="devices" aria-label="Play on another device">${I.speaker}</button><button class="ib${npQueue ? ' act' : ''}" data-act="npQueue" aria-label="Queue">${I.queue}</button></div>
   </div>`;
   const r = $('#np .seek input');
-  r.addEventListener('input', () => { seeking = true; const v = +r.value; r.style.setProperty('--p', (v / (audio.duration || s.d) * 100) + '%'); $('#np .t0').textContent = fmt(v); });
-  r.addEventListener('change', () => { audio.currentTime = +r.value; seeking = false; });
+  r.addEventListener('input', () => { seeking = true; const v = +r.value; r.style.setProperty('--p', (v / (curD() || 1) * 100) + '%'); $('#np .t0').textContent = fmt(v); });
+  r.addEventListener('change', () => { if (casting()) castCmd('seek', +r.value); else audio.currentTime = +r.value; seeking = false; });
   if (npQueue) renderQueue();
 }
 function upcoming(n) { return P.order.slice(P.pos + 1, P.pos + 1 + n).map(i => S.byId.get(P.queue[i])).filter(Boolean); }
@@ -609,6 +696,42 @@ function playlistPicker(ids) {
     ${it('newPlaylist', I.plus, 'New playlist', `data-ids="${ids.join(',')}"`)}
     ${names.map(n => it('addToPl', I.note, esc(n), `data-name="${esc(n)}" data-ids="${ids.join(',')}"`)).join('')}`);
 }
+async function devicesSheet() {
+  const row = (act, icon, label, sub, on, data = '') => `<button class="it${on ? ' on' : ''}" data-act="${act}" ${data}>${icon}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${on ? I.check : ''}</button>`;
+  const draw = (devs, note) => {
+    let h = `<div class="head"><span><b>Play on</b><small>${note}</small></span></div>`;
+    h += row('castTo', I.phone, 'This device', '', !casting(), 'data-id=""');
+    h += (devs || []).map(d => row('castTo', d.kind === 'display' ? I.tv : I.speaker, esc(d.name), esc(d.model), CAST?.id === d.id, `data-id="${esc(d.id)}" data-name="${esc(d.name)}"`)).join('');
+    if (window.WebKitPlaybackTargetAvailabilityEvent && audio.webkitShowPlaybackTargetPicker) h += row('airplay', I.airplay, 'AirPlay', 'TV, soundbar or Mac, from this device', false);
+    if (casting() && CS?.vol != null) h += `<label class="vol">${I.speaker}<input type="range" min="0" max="1" step="0.02" value="${CS.vol}" id="castvol" aria-label="Volume"></label>`;
+    return h;
+  };
+  openSheet(draw(null, 'Looking for speakers…'));
+  const devs = await api('/api/cast/devices').catch(() => []);
+  if (!sheetOpen || !$('#sheet [data-act="castTo"]')) return;
+  $('#sheet').innerHTML = '<div class="grab"></div>' + draw(devs, devs.length ? 'Speakers and screens on your home network' : 'No speakers found on the network');
+  $('#castvol')?.addEventListener('change', e => castCmd('vol', +e.target.value));
+}
+async function castTo(id, name) {
+  if (!id) {                                    // back to this device, where the speaker was
+    if (!casting()) return;
+    const was = isPlaying();
+    const r = await api('/api/cast/cmd', { op: 'stop' }).catch(() => null);
+    if (r?.device) { CS = r; castApply(); }
+    const t = r?.t ?? CS?.t ?? 0;
+    CAST = null; CS = null; localStorage.removeItem('cast');
+    load(was, t); toast('Playing on this device'); return;
+  }
+  if (CAST?.id === id) return;
+  const t = curT();
+  audio.pause();
+  CAST = { id, name }; CS = null; localStorage.cast = JSON.stringify(CAST);
+  updateNow();
+  if (!P.queue.length) return toast(`Songs you play now go to ${name}`);
+  toast(`Connecting to ${name}…`);
+  await castSend(true, t);
+  if (CS?.device === id) toast(`Playing on ${name}`);
+}
 async function plOp(body) { const r = await api('/api/playlist', body); S.state.playlists = r.playlists; return r; }
 
 // ------------------------------------------------------------------ actions
@@ -639,7 +762,15 @@ const A = {
   repeat: () => { P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat]; toast({ off: 'Repeat off', all: 'Repeat all', one: 'Repeat this song' }[P.repeat]); renderNP(); savePlayer(); },
   npQueue: () => { npQueue = !npQueue; renderNP(); },
   jumpQueue: el => { logListen('skip'); P.pos = +el.dataset.pos; load(true); },
-  removeQueue: (el, e) => { e.stopPropagation(); const p = +el.dataset.pos; P.order.splice(p, 1); renderQueue(); savePlayer(); },
+  removeQueue: (el, e) => { e.stopPropagation(); const p = +el.dataset.pos; P.order.splice(p, 1); renderQueue(); savePlayer(); if (casting()) castSend(false); },
+  devices: () => devicesSheet(),
+  castTo: el => { closeSheet(); return castTo(el.dataset.id, el.dataset.name); },
+  airplay: () => {
+    closeSheet();
+    if (casting()) return toast('Switch to “This device” first, then pick AirPlay');
+    if (!P.queue.length) return toast('Play something first, then pick AirPlay');
+    audio.webkitShowPlaybackTargetPicker();
+  },
   shuffleAll: () => playList(S.songs.map(s => s.id), -1, { shuffle: true, from: 'All your songs', href: '#/library/songs' }),
   playAlbum: el => { const k = el.dataset.k; playList(albumSongs(k).map(s => s.id), el.dataset.sh ? -1 : 0, { shuffle: !!el.dataset.sh, from: S.albumByK.get(k)?.t, href: '#/album/' + encodeURIComponent(k) }); },
   playArtist: el => { const k = el.dataset.k; const list = (S.byArtist.get(k) || []).slice().sort((a, b) => b.y - a.y || a.al.localeCompare(b.al) || a.n - b.n); playList(list.map(s => s.id), el.dataset.sh ? -1 : 0, { shuffle: !!el.dataset.sh, from: artistName(k), href: '#/artist/' + encodeURIComponent(artistName(k)) }); },
@@ -650,7 +781,7 @@ const A = {
   songMenu: (el, e) => { e.stopPropagation(); songMenu(el.dataset.id); },
   closeSheet: () => closeSheet(),
   go: el => { closeSheet(); closeNP(); setTimeout(() => location.hash = el.dataset.href, 60); },
-  back: () => history.length > 1 ? history.back() : (location.hash = '#/'),
+  back: () => goBack(),
   reload: () => route(),
   playNext: el => { closeSheet(); insertNext([el.dataset.id]); },
   addQueue: el => { closeSheet(); addToQueue([el.dataset.id]); },

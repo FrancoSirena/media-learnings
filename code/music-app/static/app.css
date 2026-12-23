@@ -231,3 +231,14 @@ details.grp summary .ib svg{width:18px;height:18px}
 .peek-r small{display:block;color:#ffffffa0;font-size:12.5px}
 #np .np-art{min-height:0}
 #np .np-art img{width:auto;max-width:100%;max-height:min(42vh,420px)}
+/* play on other devices */
+#sheet .it span{flex:1;min-width:0}
+#sheet .it small{display:block;color:var(--mu);font-size:12px;margin-top:2px}
+#sheet .it.on, #sheet .it.on svg{color:var(--ac)}
+#sheet .vol{display:flex;align-items:center;gap:14px;padding:14px 20px 6px}
+#sheet .vol svg{color:var(--mu);flex:none}
+#sheet .vol input{flex:1;accent-color:var(--ac)}
+.castpill{display:flex;align-items:center;justify-content:center;gap:8px;margin:2px auto 8px;padding:8px 14px;border-radius:999px;background:#ffffff14;color:var(--ac);font-size:13px}
+.castpill svg{width:18px;height:18px}
+.castpill b{font-weight:700}
+#mini.cast .mini-txt small{color:var(--ac)}
