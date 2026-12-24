@@ -354,3 +354,9 @@ Alt, Punk & Indie · Latin Grooves · Spotify Favourites. 520 songs; back-to-bac
 - Lidarr was recreated on the pulled image (840da67c4cb3, Lidarr 3.1.6.5079). Login redirect, API key and no-key 401 all checked. Trivy still finds 10 CRITICAL and 171 HIGH fixable issues in it (.NET), waiting on a LinuxServer update.
 - `docker image prune -a`: removed trivy, jellyseerr, overseerr, qb-port-sync and the old Lidarr image. The root filesystem went from 41 GB to 37 GB used. Docker's "12.5 GB reclaimable" figure was wrong. All 23 containers are running.
 - System disk: ubuntu-vg is on the 474 GB internal NVMe. ubuntu-lv uses 100 GB and fast uses 200 GB, which leaves 174 GB unallocated. The root filesystem can be grown online with `lvextend -r`.
+
+## 2026-12-24: TV Wi-Fi monitor knows there are two TVs
+Why: a false "the TV changed address" email. The house has two Samsung TVs: TV 1 at 192.168.68.59 (the one with the 15 Mbit/s cap) and TV 2 at 192.168.68.68 (different MAC, first seen 2026-12-24 00:00). The monitor assumed one TV and also only looked at the first playing session.
+What: tv_wifi_monitor.py has KNOWN_TVS {.59: TV 1 (cap), .68: TV 2 (no cap)}. The address email fires only for a Samsung at an address not in that list (once per address). Every playing session is now pinged and tracked separately, so the Wi-Fi alert names which TV struggles. TV 2 is not capped (it is inside LocalNetworkSubnets); its first night: 29 of 286 samples slow, 10.7 Mbit/s average.
+Tested offline with simulated sessions (two TVs + an unknown one) before installing. Backup: ops/tv_wifi_monitor.py.bak-2026-12-24.
+Rollback: restore the backup, sudo systemctl restart streamnico-wifi-monitor.

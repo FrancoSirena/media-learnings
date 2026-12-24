@@ -4,7 +4,7 @@
 While Jellyfin plays a video, every 10 s: ping the playing device, and record what the
 server itself is doing (disk busy %, bytes sent, qBittorrent speed). Logs one line per
 sample to ops/tv_wifi.log. If the link to the TV degrades for a minute (avg ping > 30 ms
-or > 10 % loss) while the server is calm, emails once (max every 2 h) so the cause is
+or > 10 % loss) while the server is calm, emails once (max every 2 h; each playing device tracked separately) so the cause is
 known: Wi-Fi, not the server. Logs recovery too.
 """
 import json
@@ -26,6 +26,12 @@ BAD_LOSS = 0.10
 BAD_FOR = 6            # consecutive bad samples (= 1 minute) before alerting
 ALERT_EVERY = 2 * 3600
 TV_IP = "192.168.68.59"   # Jellyfin treats only this address as "remote" -> 15 Mbit/s cap
+# Every TV in the house, by address. A Samsung playing from an address not listed here
+# gets one email (the capped TV may have moved). Add new TVs here.
+KNOWN_TVS = {
+    "192.168.68.59": "TV 1 (15 Mbit/s cap)",
+    "192.168.68.68": "TV 2 (no cap)",
+}
 
 TOKEN = re.search(r"([0-9a-f]{32})", open(HOME + "/ops/playback_guard.py").read()).group(1)
 
@@ -102,7 +108,8 @@ def main():
         st = json.load(open(STATE))
     except Exception:
         st = {"last_alert": 0}
-    bad_run, degraded, worst = 0, False, None
+    warned = set(st.get("ips_warned", []))
+    links = {}   # ip -> {"bad_run", "degraded", "worst"}: each playing device is tracked on its own
     t_prev, d_prev, b_prev = time.time(), disk_ticks(), tx_bytes()
     while True:
         time.sleep(EVERY)
@@ -116,58 +123,67 @@ def main():
         except Exception as e:
             log("jellyfin unreachable: %s" % e)
             continue
+        active = {ip for ip, _, _, _ in sessions}
+        for ip in list(links):
+            if ip not in active:
+                if links[ip]["degraded"]:
+                    log("playback on %s stopped while link was degraded" % ip)
+                del links[ip]
         if not sessions:
-            if degraded:
-                log("playback stopped while link was degraded")
-            bad_run, degraded, worst = 0, False, None
             continue
-        ip, dev, title, method = sessions[0]
-        if "samsung" in dev.lower() and ip != TV_IP and st.get("ip_warned") != ip:
-            st["ip_warned"] = ip
-            json.dump(st, open(STATE, "w"))
-            log("TV is at %s, not %s: the 15 Mbit/s cap does not apply" % (ip, TV_IP))
-            try:
-                notify("Streamnico: the TV changed address",
-                       "The Samsung TV is now at %s instead of %s, so the server's 15 Mbit/s Wi-Fi cap no longer "
-                       "applies to it. Fix: reserve %s for the TV in the router, or update LocalNetworkSubnets "
-                       "(see ~/streamnico/ops/README.md)." % (ip, TV_IP, TV_IP))
-            except Exception as e:
-                log("email failed: %s" % e)
-        avg, mx, loss = ping(ip)
         qd, qu = qbit_speed()
-        bad = avg is None or avg > BAD_RTT_MS or loss > BAD_LOSS
         server_busy = disk_util > 70
-        log("%s %s | %s | ping avg %s max %s loss %d%% | server out %.1f Mbit/s, disk %d%% busy, qbit %s/%s MB/s%s"
-            % (dev, ip, title[:40] + " (" + method + ")",
-               "%.0fms" % avg if avg is not None else "-", "%.0fms" % mx if mx is not None else "-",
-               loss * 100, out_mbit, disk_util,
-               "%.1f" % qd if qd is not None else "?", "%.1f" % qu if qu is not None else "?",
-               "  << WIFI BAD" if bad else ""))
-        if bad:
-            bad_run += 1
-            worst = max(worst or 0, avg or 999)
-        else:
-            if degraded:
-                log("link to %s recovered (worst avg ping %.0f ms)" % (dev, worst or 0))
-            bad_run, degraded, worst = 0, False, None
-        if bad_run >= BAD_FOR and not degraded:
-            degraded = True
-            log("Wi-Fi to %s degraded for 1 min" % dev)
-            if now - st.get("last_alert", 0) > ALERT_EVERY:
-                st["last_alert"] = now
+        for ip, dev, title, method in sessions:
+            name = KNOWN_TVS.get(ip, dev)
+            if "samsung" in dev.lower() and ip not in KNOWN_TVS and ip not in warned:
+                warned.add(ip)
+                st["ips_warned"] = sorted(warned)
                 json.dump(st, open(STATE, "w"))
-                cause = ("The server was busy too (disk %d%%), so both may play a part." % disk_util) if server_busy \
-                    else "The server was calm (disk %d%% busy, qBittorrent %s MB/s down), so this is the Wi-Fi, not the server." \
-                         % (disk_util, "%.1f" % qd if qd is not None else "?")
+                log("unknown Samsung TV at %s (known: %s)" % (ip, ", ".join(KNOWN_TVS)))
                 try:
-                    notify("Streamnico: Wi-Fi to the TV is struggling",
-                           "While playing %s on %s (%s), the Wi-Fi link to the TV got slow for over a minute: "
-                           "average ping %.0f ms (normal is under 10), %d%% packets lost.\n\n%s\n\n"
-                           "If it keeps spinning: in Moonfin set max bitrate to 10 Mbit/s for this title, "
-                           "or check what else is using the Wi-Fi.\n\nDetails: ~/streamnico/ops/tv_wifi.log"
-                           % (title, dev, method, avg or 0, loss * 100, cause))
+                    notify("Streamnico: a TV is playing from an unknown address",
+                           "A Samsung TV is playing from %s, which is not one of the known TVs (%s).\n\n"
+                           "If it is the TV that has the 15 Mbit/s cap (normally %s), its address changed and the cap "
+                           "no longer applies: reserve %s for it in the router, or update LocalNetworkSubnets "
+                           "(see ~/streamnico/ops/README.md).\nIf it is another TV, add it to KNOWN_TVS in "
+                           "~/streamnico/ops/tv_wifi_monitor.py."
+                           % (ip, ", ".join("%s = %s" % kv for kv in KNOWN_TVS.items()), TV_IP, TV_IP))
                 except Exception as e:
                     log("email failed: %s" % e)
+            L = links.setdefault(ip, {"bad_run": 0, "degraded": False, "worst": None})
+            avg, mx, loss = ping(ip)
+            bad = avg is None or avg > BAD_RTT_MS or loss > BAD_LOSS
+            log("%s %s | %s | ping avg %s max %s loss %d%% | server out %.1f Mbit/s, disk %d%% busy, qbit %s/%s MB/s%s"
+                % (dev, ip, title[:40] + " (" + method + ")",
+                   "%.0fms" % avg if avg is not None else "-", "%.0fms" % mx if mx is not None else "-",
+                   loss * 100, out_mbit, disk_util,
+                   "%.1f" % qd if qd is not None else "?", "%.1f" % qu if qu is not None else "?",
+                   "  << WIFI BAD" if bad else ""))
+            if bad:
+                L["bad_run"] += 1
+                L["worst"] = max(L["worst"] or 0, avg or 999)
+            else:
+                if L["degraded"]:
+                    log("link to %s recovered (worst avg ping %.0f ms)" % (name, L["worst"] or 0))
+                L.update(bad_run=0, degraded=False, worst=None)
+            if L["bad_run"] >= BAD_FOR and not L["degraded"]:
+                L["degraded"] = True
+                log("Wi-Fi to %s degraded for 1 min" % name)
+                if now - st.get("last_alert", 0) > ALERT_EVERY:
+                    st["last_alert"] = now
+                    json.dump(st, open(STATE, "w"))
+                    cause = ("The server was busy too (disk %d%%), so both may play a part." % disk_util) if server_busy \
+                        else "The server was calm (disk %d%% busy, qBittorrent %s MB/s down), so this is the Wi-Fi, not the server." \
+                             % (disk_util, "%.1f" % qd if qd is not None else "?")
+                    try:
+                        notify("Streamnico: Wi-Fi to %s is struggling" % name,
+                               "While playing %s on %s at %s (%s), the Wi-Fi link got slow for over a minute: "
+                               "average ping %.0f ms (normal is under 10), %d%% packets lost.\n\n%s\n\n"
+                               "If it keeps spinning: in Moonfin set max bitrate to 10 Mbit/s for this title, "
+                               "or check what else is using the Wi-Fi.\n\nDetails: ~/streamnico/ops/tv_wifi.log"
+                               % (title, name, ip, method, avg or 0, loss * 100, cause))
+                    except Exception as e:
+                        log("email failed: %s" % e)
 
 
 if __name__ == "__main__":
