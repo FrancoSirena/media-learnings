@@ -1192,8 +1192,12 @@ def lidarr_manual_import(path, album_id):
     """Import a downloaded folder into Lidarr, only files it matched to this album with no rejections.
     Returns (imported, total)."""
     items = lidarr("/manualimport?folder=" + up.quote(path) + "&filterExistingFiles=true") or []
+    def soft(rj):
+        # the only complaint is Lidarr's own 80 % album-match score: the files are already matched to exactly
+        # this album and its tracks, so take them (Lô Borges 1972 scored 78 %: composer names in the titles)
+        return all("not close enough" in (x.get("reason") or "") for x in rj)
     good = [x for x in items if (x.get("album") or {}).get("id") == album_id and x.get("tracks")
-            and not x.get("rejections")]
+            and (not x.get("rejections") or soft(x["rejections"]))]
     if not items or len(good) < max(1, int(len(items) * 0.75)):
         return 0, len(items)
     files = [{"path": x["path"], "artistId": x["artist"]["id"], "albumId": album_id,
