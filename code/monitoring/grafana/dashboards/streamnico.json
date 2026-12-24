@@ -76,12 +76,13 @@
    },
    "targets": [
     {
-     "expr": "avg(avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `ping avg (?P<ping>[0-9]+)ms` | unwrap ping [2m]))",
+     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if eq .ip \"192.168.68.59\" }}TV 1 (capped){{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [2m]))",
      "refId": "A",
      "datasource": {
       "type": "loki",
       "uid": "loki"
      },
+     "legendFormat": "{{tv}}",
      "queryType": "range"
     }
    ]
@@ -276,7 +277,7 @@
   {
    "type": "timeseries",
    "title": "TV Wi-Fi ping (ms)",
-   "description": "From ops/tv_wifi_monitor.py, every 10 s while the TV plays something.",
+   "description": "From ops/tv_wifi_monitor.py, every 10 s while a TV plays something; one line per TV.",
    "datasource": {
     "type": "loki",
     "uid": "loki"
@@ -331,8 +332,8 @@
    },
    "targets": [
     {
-     "expr": "avg(avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `ping avg (?P<ping>[0-9]+)ms` | unwrap ping [$__auto]))",
-     "legendFormat": "avg ping",
+     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if eq .ip \"192.168.68.59\" }}TV 1 (capped){{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [$__auto]))",
+     "legendFormat": "{{tv}}",
      "queryType": "range",
      "refId": "A",
      "datasource": {

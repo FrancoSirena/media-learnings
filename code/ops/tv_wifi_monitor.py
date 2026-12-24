@@ -25,12 +25,12 @@ BAD_RTT_MS = 30.0
 BAD_LOSS = 0.10
 BAD_FOR = 6            # consecutive bad samples (= 1 minute) before alerting
 ALERT_EVERY = 2 * 3600
-TV_IP = "192.168.68.59"   # Jellyfin treats only this address as "remote" -> 15 Mbit/s cap
+TV_IP = "192.168.68.59"   # the capped TV whose address change is emailed (TV 2 is capped too, see KNOWN_TVS)
 # Every TV in the house, by address. A Samsung playing from an address not listed here
 # gets one email (the capped TV may have moved). Add new TVs here.
 KNOWN_TVS = {
     "192.168.68.59": "TV 1 (15 Mbit/s cap)",
-    "192.168.68.68": "TV 2 (no cap)",
+    "192.168.68.68": "TV 2 (15 Mbit/s cap)",
 }
 
 TOKEN = re.search(r"([0-9a-f]{32})", open(HOME + "/ops/playback_guard.py").read()).group(1)
@@ -143,11 +143,11 @@ def main():
                 try:
                     notify("Streamnico: a TV is playing from an unknown address",
                            "A Samsung TV is playing from %s, which is not one of the known TVs (%s).\n\n"
-                           "If it is the TV that has the 15 Mbit/s cap (normally %s), its address changed and the cap "
-                           "no longer applies: reserve %s for it in the router, or update LocalNetworkSubnets "
-                           "(see ~/streamnico/ops/README.md).\nIf it is another TV, add it to KNOWN_TVS in "
+                           "If it is one of those TVs, its address changed and its 15 Mbit/s cap no longer applies: "
+                           "reserve its old address for it in the router, or update LocalNetworkSubnets "
+                           "(see ~/streamnico/ops/README.md).\nIf it is a new TV, add it to KNOWN_TVS in "
                            "~/streamnico/ops/tv_wifi_monitor.py."
-                           % (ip, ", ".join("%s = %s" % kv for kv in KNOWN_TVS.items()), TV_IP, TV_IP))
+                           % (ip, ", ".join("%s = %s" % kv for kv in KNOWN_TVS.items())))
                 except Exception as e:
                     log("email failed: %s" % e)
             L = links.setdefault(ip, {"bad_run": 0, "degraded": False, "worst": None})

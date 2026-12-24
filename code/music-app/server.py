@@ -842,7 +842,12 @@ def process_wants():
                     w.update(status="done", done_ts=time.time()); changed = True
                     _rescan_pending[0] = True      # music library only, and only when nobody is watching
                 continue
-            if w["status"] in ("searching", "downloading") and w.get("searched") and time.time() - w["searched"] > 900:
+            # every 12 h, while no Soulseek download is running, ask the torrent indexers again (falls through
+            # to the AlbumSearch below); before 2026-12-24 the Soulseek branch always won and it searched once only
+            retorrent = (w["status"] == "searching" and not w.get("slsk") and w.get("searched")
+                         and time.time() - w["searched"] > 12 * 3600)
+            if w["status"] in ("searching", "downloading") and w.get("searched") and time.time() - w["searched"] > 900 \
+                    and not retorrent:
                 if someone_watching():
                     continue    # no Soulseek downloads/imports while a video plays
                 try:
@@ -858,6 +863,8 @@ def process_wants():
                 if not match.get("monitored"):
                     lidarr("/album/monitor", "PUT", {"albumIds": [match["id"]], "monitored": True})
                 lidarr("/command", "POST", {"name": "AlbumSearch", "albumIds": [match["id"]]})
+                if retorrent:
+                    log("want %s - %s: asking the torrent indexers again" % (w["artist"], w["album"]))
                 w.update(status="searching", searched=time.time(), lidarr_album=match["id"],
                          lidarr_title=match["title"]); changed = True
         except Exception as e:

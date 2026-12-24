@@ -22,8 +22,10 @@ def ts(title, targets, unit, w=12, h=8, x=0, ds=P, desc="", stack=False, thresho
     return p
 
 
-def stat(title, expr, unit, x, w=6, ds=P, steps=None, desc="", loki=False):
+def stat(title, expr, unit, x, w=6, ds=P, steps=None, desc="", loki=False, legend=None):
     t = {"expr": expr, "refId": "A", "datasource": ds}
+    if legend:
+        t["legendFormat"] = legend
     if loki:
         t["queryType"] = "range"
     panels.append({"type": "stat", "title": title, "description": desc, "datasource": ds,
@@ -40,14 +42,18 @@ def row(title):
 
 
 SDA_BUSY = 'rate(system_disk_io_time_seconds_total{device="sda"}[$__rate_interval]) * 100'
-PING = ('avg(avg_over_time({service_name="tv_wifi.log"} |~ "ping avg" | regexp `ping avg (?P<ping>[0-9]+)ms` '
-        '| unwrap ping [$__auto]))')
+# One series per TV: the IP in each tv_wifi.log line is mapped to a name (KNOWN_TVS in ops/tv_wifi_monitor.py).
+TV_NAME = ('label_format tv=`{{ if eq .ip "192.168.68.59" }}TV 1 (capped){{ else if eq .ip "192.168.68.68" }}TV 2 (capped)'
+           '{{ else }}{{ .ip }}{{ end }}`')
+PING_BY_TV = ('avg by (tv) (avg_over_time({service_name="tv_wifi.log"} |~ "ping avg" '
+              '| regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | ' + TV_NAME + ' | unwrap ping [%s]))')
+PING = PING_BY_TV % "$__auto"
 NET_OUT = 'rate(system_network_io_bytes_total{device="enp3s0",direction="transmit"}[$__rate_interval]) * 8 / 1e6'
 CPU = '100 * (1 - sum(rate(system_cpu_time_seconds_total{state="idle"}[$__rate_interval])) / sum(rate(system_cpu_time_seconds_total[$__rate_interval])))'
 
 row("Right now")
-stat("TV Wi-Fi ping", 'avg(avg_over_time({service_name="tv_wifi.log"} |~ "ping avg" | regexp `ping avg (?P<ping>[0-9]+)ms` | unwrap ping [2m]))',
-     "ms", 0, ds=L, loki=True, desc="Only measured while something is playing on the TV. Normal is 2-10 ms; above 30 ms is when spinners start.",
+stat("TV Wi-Fi ping", PING_BY_TV % "2m",
+     "ms", 0, ds=L, loki=True, legend="{{tv}}", desc="Only measured while something is playing on the TV. Normal is 2-10 ms; above 30 ms is when spinners start.",
      steps=[{"color": "green", "value": None}, {"color": "orange", "value": 20}, {"color": "red", "value": 30}])
 stat("Sending to the network", NET_OUT, "Mbits", 6, desc="Mostly Jellyfin streaming to the TV.",
      steps=[{"color": "green", "value": None}, {"color": "orange", "value": 25}])
@@ -57,8 +63,8 @@ stat("CPU", CPU, "percent", 18, steps=[{"color": "green", "value": None}, {"colo
 y[0] += 4
 
 row("Playback health: everything on one timeline")
-ts("TV Wi-Fi ping (ms)", [{"expr": PING, "legendFormat": "avg ping", "queryType": "range"}], "ms", ds=L, x=0,
-   desc="From ops/tv_wifi_monitor.py, every 10 s while the TV plays something.",
+ts("TV Wi-Fi ping (ms)", [{"expr": PING, "legendFormat": "{{tv}}", "queryType": "range"}], "ms", ds=L, x=0,
+   desc="From ops/tv_wifi_monitor.py, every 10 s while a TV plays something; one line per TV.",
    thresholds=[{"color": "transparent", "value": None}, {"color": "red", "value": 30}])
 ts("Network (Mbit/s)", [
     {"expr": NET_OUT, "legendFormat": "sent (to TV etc.)"},
