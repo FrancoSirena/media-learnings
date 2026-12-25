@@ -117,6 +117,13 @@ def qb_get(path):
                 continue
             raise
 
+def guard_held():
+    try:
+        return {h.lower() for h in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".guard_stopped.json")))}
+    except Exception:
+        return set()
+
+
 torrents = {}
 try:
     torrents = {t["hash"].lower(): t for t in qb_get("/torrents/info")}
@@ -207,6 +214,10 @@ def handle_queue(app):
 
         # (c) stalled: no progress for STALL_HOURS
         t = torrents.get(dl)
+        if t and t["progress"] < 1 and dl in guard_held():
+            # stopped on purpose by playback_guard (watching / manual hold): held time is not a stall
+            state["progress"][dl] = {"bytes": t["downloaded"], "since": now, "title": title, "app": app}
+            continue
         if t and t["progress"] < 1:
             p = state["progress"].get(dl)
             if not p or t["downloaded"] > p["bytes"]:

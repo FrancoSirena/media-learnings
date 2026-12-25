@@ -370,3 +370,10 @@ Rollback: restore the backup, sudo systemctl restart streamnico-wifi-monitor.
 ## 2026-12-24: album import retry accepts Lidarr's "match not close enough" when the files fit the requested album
 Why: Lô Borges (1972) downloaded twice and was thrown away twice. Lidarr scored the right files 78 % vs its 80 % bar (composer names in the titles). The app's manual-import retry skipped every file with any rejection, so it imported 0, and since it remembers each tried queue id, the second time it removed and blocklisted the download without retrying.
 What: lidarr_manual_import() now also takes files whose only rejection is "Album match is not close enough", still only when Lidarr matched them to exactly the requested album and tracks, and still with the 75 %-of-files rule. Checked offline with Lidarr-shaped data: 15 right files with only that complaint -> imported; wrong album, any other rejection, or 67 % matched -> nothing. Cleared that request's mi_tried, unblocked and re-grabbed the FLAC; at the time of writing its 2 seeders were not connected (the app gives a torrent with no progress 3 h, then goes back to Soulseek). Backup music-app/server.py.bak-2026-12-24b.
+
+## 2026-12-25: manual download hold ("I am using the internet")
+What: while ops/.downloads_hold exists, playback_guard behaves as during playback: every unfinished torrent is stopped (new grabs within 15 s), hashes kept in .guard_stopped.json, alternative speed limits on (upload ~100 KB/s). Deleting the file restarts the held downloads on the next 15 s tick and turns the limits off.
+download_doctor: a torrent held by the guard (in .guard_stopped.json) no longer counts as stalled, and its 6 h stall clock restarts, so a long hold (or a long movie) can't get a good release blocklisted.
+Hold on:  date > ~/streamnico/ops/.downloads_hold      Hold off: rm ~/streamnico/ops/.downloads_hold
+Not covered: Soulseek album downloads by the music app (small, through the VPN like torrents).
+Backups: ops/playback_guard.py.bak-2026-12-25, ops/download_doctor.py.bak-2026-12-25.
