@@ -282,6 +282,7 @@ services:
       - ./watch-app:/app:ro
       - ./watch-app-data:/data
       - ./seerr/settings.json:/secrets/seerr.json:ro
+      - ./sonarr/config.xml:/secrets/sonarr.xml:ro
     command: ["python", "-u", "/app/server.py"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8092/api/health\", timeout=5)"]

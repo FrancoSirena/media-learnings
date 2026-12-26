@@ -177,8 +177,10 @@ def compute_watch():
                 a["status"] = SEERR_STATUS.get(((seerr("/tv/%d" % a["tmdb"]).get("mediaInfo") or {}).get("status")), "")
             except Exception:
                 pass
+        for a in recent:
+            a["trial_state"] = ("" if not a.get("trial") else "full" if a.get("full") else "trial")
         rows.append({"id": "auto", "title": "New shows added for you",
-                     "sub": "One a day, season 1 only; the next season comes when you finish one",
+                     "sub": "One a day: the first 2 episodes. Start one and the rest of season 1 downloads",
                      "items": [dict(a) for a in recent]})
     picks = [k for k in ranked if cand[k]["status"] not in ("in library",) and len(why[k]) >= 2][:15]
     if picks:
@@ -205,7 +207,8 @@ def compute_watch():
 
 # ---------------------------------------------------------------- daily show pick
 # Like Radarr's TMDB Popular list does for movies, but from your own taste: once a day the best-ranked
-# show you don't have yet is requested (season 1; tracker.py adds the next season when you finish one).
+# show you don't have yet is added as a trial: S1E1-E2 only. Once you play one (or 10+ min in), the rest of
+# season 1 follows (trial_watch); tracker.py adds the next season when you finish one.
 # Nothing is ever deleted automatically (on request); a pick is never picked again.
 AUTO_SHOWS_PER_DAY = 1
 AUTO_HOUR = 10                              # local time (TZ Europe/Amsterdam)
@@ -213,12 +216,100 @@ AUTO_MIN_VOTE, AUTO_MIN_VOTES = 7.0, 300
 AUTO_SKIP_GENRES = {10762, 10763, 10766, 10767}   # TMDB TV: Kids, News, Soap, Talk
 
 
+SONARR = os.environ.get("SONARR_URL", "http://sonarr:8989/api/v3")
+SONARR_CONFIG = "/secrets/sonarr.xml"
+_skey = [None]
+TRIAL_EPISODES = 2                 # a pick starts with S1E1-E2 only ...
+TRIAL_WATCHED_TICKS = 10 * 60 * 10 ** 7   # ... the rest of S1 once one is played or 10+ min in
+
+
+def sonarr(path, method="GET", body=None):
+    if not _skey[0]:
+        import re
+        _skey[0] = re.search(r"<ApiKey>(\w+)</ApiKey>", open(SONARR_CONFIG).read()).group(1)
+    req = urllib.request.Request(SONARR + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Api-Key": _skey[0], "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        raw = r.read()
+        return json.loads(raw) if raw else None
+
+
+def trial_add(cand):
+    """Add a show to Sonarr with only S1E1-E2 monitored, if episode 1 can be downloaded on its own
+    (old shows are often only on torrents as full-season packs). Returns the Sonarr series id, or None."""
+    tvdb = ((seerr("/tv/%d" % cand["tmdb"]).get("externalIds") or {}).get("tvdbId"))
+    if not tvdb:
+        return None
+    if any(x.get("tvdbId") == tvdb for x in sonarr("/series")):
+        return None
+    look = (sonarr("/series/lookup?term=tvdb:%d" % tvdb) or [None])[0]
+    if not look:
+        return None
+    anime = look.get("originalLanguage", {}).get("name") == "Japanese" and "Animation" in (look.get("genres") or [])
+    look.update(qualityProfileId=6 if anime else 4, rootFolderPath="/data/tv", monitored=True, seasonFolder=False,
+                seriesType="anime" if anime else "standard", monitorNewItems="none",
+                addOptions={"monitor": "none", "searchForMissingEpisodes": False, "searchForCutoffUnmetEpisodes": False})
+    sid = sonarr("/series", "POST", look)["id"]
+    eps = sorted([e for e in sonarr("/episode?seriesId=%d" % sid) if e["seasonNumber"] == 1], key=lambda e: e["episodeNumber"])
+    first = [e["id"] for e in eps[:TRIAL_EPISODES]]
+    ok = False
+    if first:
+        sonarr("/episode/monitor", "PUT", {"episodeIds": first, "monitored": True})
+        try:
+            rel = sonarr("/release?episodeId=%d" % first[0])
+            ok = any(r.get("approved") and (r.get("seeders") or 0) > 0 for r in rel)
+        except Exception as e:
+            log("trial: release check for %s failed: %s" % (cand["t"], e))
+    if not ok:
+        sonarr("/series/%d?deleteFiles=false" % sid, "DELETE")       # nothing was downloaded
+        log("trial: %s has no single-episode release for S01E01, skipped" % cand["t"])
+        return None
+    sonarr("/command", "POST", {"name": "EpisodeSearch", "episodeIds": first})
+    return sid
+
+
+def trial_watch():
+    """For trial picks you started watching: monitor and search the rest of season 1."""
+    trials = [a for a in state.get("auto_shows", []) if a.get("trial") and not a.get("full")]
+    if not trials:
+        return
+    uid = user_id()
+    by_tmdb = {}
+    for it in jf("/Users/%s/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds" % uid)["Items"]:
+        tm = (it.get("ProviderIds") or {}).get("Tmdb")
+        if tm:
+            by_tmdb[int(tm)] = it["Id"]
+    for a in trials:
+        jid = by_tmdb.get(a["tmdb"])
+        if not jid:
+            continue
+        eps = jf("/Users/%s/Items?ParentId=%s&IncludeItemTypes=Episode&Recursive=true&Fields=UserData" % (uid, jid))["Items"]
+        watching = [e for e in eps if (e.get("UserData") or {}).get("Played")
+                    or ((e.get("UserData") or {}).get("PlaybackPositionTicks") or 0) >= TRIAL_WATCHED_TICKS]
+        if not watching:
+            continue
+        sid = a["series_id"]
+        s1 = [e["id"] for e in sonarr("/episode?seriesId=%d" % sid) if e["seasonNumber"] == 1]
+        sonarr("/episode/monitor", "PUT", {"episodeIds": s1, "monitored": True})
+        ser = sonarr("/series/%d" % sid)
+        for se in ser["seasons"]:
+            if se["seasonNumber"] == 1:
+                se["monitored"] = True
+        ser["monitorNewItems"] = "all"
+        sonarr("/series/%d" % sid, "PUT", ser)
+        sonarr("/command", "POST", {"name": "SeasonSearch", "seriesId": sid, "seasonNumber": 1})
+        with lock:
+            a.update(full=True, full_ts=int(time.time()))
+            save_state(state)
+        log("trial: you're watching %s -> getting the rest of season 1" % a["t"])
+
+
 def auto_pick_shows(data):
     today = time.strftime("%Y-%m-%d")
     auto = state.setdefault("auto_shows", [])
     if sum(1 for a in auto if a.get("day") == today) >= AUTO_SHOWS_PER_DAY:
         return []
-    taken = {a["key"] for a in auto}
+    taken = {a["key"] for a in auto} | set(state.get("auto_skipped", []))
     nope = {k for k, r in state.get("watch_ratings", {}).items() if r["v"] < 0}
     seen, cands = set(), []
     for r in data.get("rows", []):
@@ -235,17 +326,36 @@ def auto_pick_shows(data):
         log("auto show: nothing qualifies today (%d show candidates)" % len(cands))
         return []
     recent_why = {(a.get("why") or [""])[0] for a in auto[-3:]}      # vary the seed: not Silo-alike every day
-    pick = next((it for it in ok if (it.get("why") or [""])[0] not in recent_why), ok[0])
-    watch_request("tv", pick["tmdb"])
-    with lock:
-        auto.append(dict(pick, day=today, ts=int(time.time()), status="requested"))
-        save_state(state)
-    log("auto show: requested %s (%s, %.1f, because %s)" % (pick["t"], pick["y"], pick["vote"], ", ".join(pick.get("why") or [])))
-    return [pick]
+    ok.sort(key=lambda it: (it.get("why") or [""])[0] in recent_why)   # stable: best other-seed first
+    for pick in ok[:6]:                    # at most 6 tries a day (each is a Sonarr release search)
+        try:
+            sid = trial_add(pick)
+        except Exception as e:
+            log("trial: adding %s failed: %s" % (pick["t"], e)); sid = None
+        if not sid:
+            with lock:
+                state.setdefault("auto_skipped", []).append(pick["key"]); save_state(state)
+            continue
+        with lock:
+            auto.append(dict(pick, day=today, ts=int(time.time()), status="requested", trial=True, series_id=sid))
+            save_state(state)
+        log("auto show: trial of %s (%s, %.1f, because %s): S01E01-E%02d" % (
+            pick["t"], pick["y"], pick["vote"], ", ".join(pick.get("why") or []), TRIAL_EPISODES))
+        return [pick]
+    log("auto show: none of the top candidates has single-episode releases today")
+    return []
 
 
 def auto_loop():
+    n = 0
     while True:
+        try:
+            trial_watch()
+        except Exception:
+            log("trial watch failed:", traceback.format_exc())
+        n += 1
+        if n % 5:
+            time.sleep(120); continue      # trials every 2 min, the daily pick every 10 min
         try:
             today = time.strftime("%Y-%m-%d")
             if int(time.strftime("%H")) >= AUTO_HOUR and state.get("auto_tried") != today:
@@ -258,7 +368,7 @@ def auto_loop():
                     _watch_cache.update(data=compute_watch(), ts=time.time())
         except Exception:
             log("auto show failed:", traceback.format_exc())
-        time.sleep(600)
+        time.sleep(120)
 
 
 def watch(kick=False):

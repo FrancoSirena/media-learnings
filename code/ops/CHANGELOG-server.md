@@ -393,3 +393,14 @@ On request ("do not delete any of the ones downloaded; use those as basis for my
 - watch-app/server.py: every show in Jellyfin is a seed (weight at least 1.0, even unwatched), seeds are de-duplicated per title, and up to 30 seeds are used (was 16). The 14 shows in the library were given a thumbs-up in the Watch app (watch_ratings), so they count as liked. Result: 22 seeds, 68 distinct show suggestions (was ~40, mostly via Silo); "Top picks for you" is 14 shows out of 15.
 - Silo and the other shows were never touched: the earlier "would delete Silo" was a dry run with DELETE intercepted.
 Backups: watch-app/server.py.bak-2026-12-26, recs/cleanup_report.py.bak-2026-12-26 (from before today's changes).
+
+## 2026-12-26 (later): daily show pick is a 2-episode trial; the rest of season 1 only if you watch
+Why: a full season pack is 10-50+ GB (House of Cards S1 was 52.5 GB). Space should only go to shows actually watched.
+What (watch-app/server.py):
+- trial_add(): the daily pick is added straight to Sonarr (not Seerr) with monitor none + monitorNewItems none, then only S1E1-E2 are monitored and searched (EpisodeSearch). Before committing it checks Sonarr has an approved, seeded release for S01E01 on its own (old shows are often packs only); if not, the series is removed again (no files) and the next candidate is tried (max 6 a day; skipped shows are remembered in auto_skipped).
+- trial_watch() every 2 min: once any episode of a trial is played or 10+ minutes in (Jellyfin), all of S1 is monitored, season 1 + monitorNewItems=all set, and a SeasonSearch runs. Next seasons: tracker.py as before.
+- App row "New shows added for you" shows a "Try 2 episodes" badge while a pick is a trial.
+- docker-compose: watch gets ./sonarr/config.xml read-only (API key). Backup docker-compose.yml.bak-before-trials-2026-12-26.
+Sonarr note: setting a season unmonitored via PUT /series also unmonitors its episodes, so episode monitoring must be set after any series PUT.
+House of Cards converted: removed the 52.5 GB S01 pack at 3% (not blocklisted), S1E1-E2 monitored only: E01 2.4 GB + E02 2.1 GB (1080p NF WEB-DL) downloading.
+Tested offline with fake Sonarr/Seerr/Jellyfin: no single-episode release -> skipped and removed; available -> E1-E2 monitored + searched; not watching -> nothing; watching -> S1 monitored + SeasonSearch once.

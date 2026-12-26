@@ -78,7 +78,7 @@ async function api(url, body) {
 let filter = localStorage.getItem('watchFilter') || 'all';   // all | movie | tv
 let cache = null;
 
-const card = it => `<a class="card" href="#/title/${it.type}/${it.tmdb}"><div class="pos"><img class="art" loading="lazy" alt="" src="${esc(TMDB(it.poster))}">${it.status === 'in library' ? '<span class="badge ok">On your TV</span>' : it.status === 'requested' ? '<span class="badge">Requested</span>' : ''}</div><b>${esc(it.t)}</b><small>${it.y ? it.y + ' · ' : ''}★ ${it.vote}${it.type === 'tv' ? ' · Series' : ''}</small>${it.why?.length ? `<small class="why">Like ${esc(it.why.slice(0, 2).join(' & '))}</small>` : ''}</a>`;
+const card = it => `<a class="card" href="#/title/${it.type}/${it.tmdb}"><div class="pos"><img class="art" loading="lazy" alt="" src="${esc(TMDB(it.poster))}">${it.trial_state === 'trial' ? '<span class="badge ok">Try 2 episodes</span>' : it.status === 'in library' ? '<span class="badge ok">On your TV</span>' : it.status === 'requested' ? '<span class="badge">Requested</span>' : ''}</div><b>${esc(it.t)}</b><small>${it.y ? it.y + ' · ' : ''}★ ${it.vote}${it.type === 'tv' ? ' · Series' : ''}</small>${it.why?.length ? `<small class="why">Like ${esc(it.why.slice(0, 2).join(' & '))}</small>` : ''}</a>`;
 
 async function home() {
   if (!cache) cache = await api('/api/watch');
