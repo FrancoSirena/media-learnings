@@ -88,7 +88,7 @@ async function home() {
   if (!d.rows?.length) return h + `<div class="empty"><b>Working out your picks…</b>This takes a minute the first time. Pull down to refresh.</div>`;
   for (const r of d.rows) {
     const items = r.items.filter(it => filter === 'all' || it.type === filter);
-    if (items.length < 2) continue;
+    if (items.length < (r.id === 'auto' ? 1 : 2)) continue;
     h += `<h2>${esc(r.title)}</h2>${r.sub ? `<div class="sub">${esc(r.sub)}</div>` : '<div style="height:8px"></div>'}<div class="shelf">${items.map(card).join('')}</div>`;
   }
   h += `<div class="empty"><button class="btn" id="refresh">Refresh picks</button><br><br><span class="dim">Based on ${(d.seeds || []).slice(0, 4).map(s => esc(s.name)).join(', ')}${(d.seeds || []).length > 4 ? ' and more' : ''}</span></div>`;

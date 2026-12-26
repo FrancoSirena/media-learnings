@@ -149,7 +149,8 @@ def compute_watch():
                          "y": (x.get("releaseDate") or x.get("firstAirDate") or "")[:4],
                          "vote": round(x.get("voteAverage") or 0, 1), "poster": x.get("posterPath") or "",
                          "backdrop": x.get("backdropPath") or "", "overview": x.get("overview") or "",
-                         "status": SEERR_STATUS.get(st, "")}
+                         "status": SEERR_STATUS.get(st, ""),
+                         "genres": x.get("genreIds") or [], "votes": x.get("voteCount") or 0}
             lst.append(key)
         by_seed[sd["name"]] = (sd, lst)
     items = lambda keys: [dict(cand[k], why=why[k][:3], score=round(score[k], 2)) for k in keys]
@@ -159,6 +160,16 @@ def compute_watch():
     if tonight:
         rows.append({"id": "tonight", "title": "Ready to watch tonight", "sub": "Already on your TV, picked for you",
                      "items": items(tonight)})
+    recent = [a for a in state.get("auto_shows", []) if time.time() - a.get("ts", 0) < 14 * 86400][::-1][:10]
+    if recent:
+        for a in recent:
+            try:
+                a["status"] = SEERR_STATUS.get(((seerr("/tv/%d" % a["tmdb"]).get("mediaInfo") or {}).get("status")), "")
+            except Exception:
+                pass
+        rows.append({"id": "auto", "title": "New shows added for you",
+                     "sub": "One a day, season 1 only; the next season comes when you finish one",
+                     "items": [dict(a) for a in recent]})
     picks = [k for k in ranked if cand[k]["status"] not in ("in library",) and len(why[k]) >= 2][:15]
     if picks:
         rows.append({"id": "picks", "title": "Top picks for you", "sub": "Several things you loved point to these",
@@ -180,6 +191,64 @@ def compute_watch():
     log("watch: %d rows from %d seeds in %.0fs (top seeds: %s)" % (len(rows), len(seeds), time.time() - t0,
                                                                  [s["name"] for s in seeds[:5]]))
     return out
+
+
+# ---------------------------------------------------------------- daily show pick
+# Like Radarr's TMDB Popular list does for movies, but from your own taste: once a day the best-ranked
+# show you don't have yet is requested (season 1; tracker.py adds the next season when you finish one).
+# recs/cleanup_report.py removes a pick you haven't started after 30 days; a pick is never picked again.
+AUTO_SHOWS_PER_DAY = 1
+AUTO_HOUR = 10                              # local time (TZ Europe/Amsterdam)
+AUTO_MIN_VOTE, AUTO_MIN_VOTES = 7.0, 300
+AUTO_SKIP_GENRES = {10762, 10763, 10766, 10767}   # TMDB TV: Kids, News, Soap, Talk
+
+
+def auto_pick_shows(data):
+    today = time.strftime("%Y-%m-%d")
+    auto = state.setdefault("auto_shows", [])
+    if sum(1 for a in auto if a.get("day") == today) >= AUTO_SHOWS_PER_DAY:
+        return []
+    taken = {a["key"] for a in auto}
+    nope = {k for k, r in state.get("watch_ratings", {}).items() if r["v"] < 0}
+    seen, cands = set(), []
+    for r in data.get("rows", []):
+        if r["id"] == "auto":
+            continue
+        for it in r["items"]:
+            if it["type"] == "tv" and it["key"] not in seen:
+                seen.add(it["key"]); cands.append(it)
+    cands.sort(key=lambda it: -it.get("score", 0))
+    ok = [it for it in cands if not it.get("status") and it["key"] not in taken and it["key"] not in nope
+          and it.get("vote", 0) >= AUTO_MIN_VOTE and it.get("votes", 0) >= AUTO_MIN_VOTES
+          and not set(it.get("genres") or []) & AUTO_SKIP_GENRES]
+    if not ok:
+        log("auto show: nothing qualifies today (%d show candidates)" % len(cands))
+        return []
+    recent_why = {(a.get("why") or [""])[0] for a in auto[-3:]}      # vary the seed: not Silo-alike every day
+    pick = next((it for it in ok if (it.get("why") or [""])[0] not in recent_why), ok[0])
+    watch_request("tv", pick["tmdb"])
+    with lock:
+        auto.append(dict(pick, day=today, ts=int(time.time()), status="requested"))
+        save_state(state)
+    log("auto show: requested %s (%s, %.1f, because %s)" % (pick["t"], pick["y"], pick["vote"], ", ".join(pick.get("why") or [])))
+    return [pick]
+
+
+def auto_loop():
+    while True:
+        try:
+            today = time.strftime("%Y-%m-%d")
+            if int(time.strftime("%H")) >= AUTO_HOUR and state.get("auto_tried") != today:
+                with lock:
+                    state["auto_tried"] = today
+                    save_state(state)
+                data = compute_watch()               # fresh ranking, also refreshes what the app shows
+                _watch_cache.update(data=data, ts=time.time())
+                if auto_pick_shows(data):
+                    _watch_cache.update(data=compute_watch(), ts=time.time())
+        except Exception:
+            log("auto show failed:", traceback.format_exc())
+        time.sleep(600)
 
 
 def watch(kick=False):
@@ -318,4 +387,5 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log("watch app on :%d" % PORT)
     watch()
+    threading.Thread(target=auto_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

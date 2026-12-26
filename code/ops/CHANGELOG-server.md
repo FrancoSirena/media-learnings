@@ -377,3 +377,12 @@ download_doctor: a torrent held by the guard (in .guard_stopped.json) no longer 
 Hold on:  date > ~/streamnico/ops/.downloads_hold      Hold off: rm ~/streamnico/ops/.downloads_hold
 Not covered: Soulseek album downloads by the music app (small, through the VPN like torrents).
 Backups: ops/playback_guard.py.bak-2026-12-25, ops/download_doctor.py.bak-2026-12-25.
+
+## 2026-12-26: one new show a day (Watch app), unstarted picks removed after 30 days
+Why: movies get 1-4 new titles a day from Radarr's TMDB Popular list; Sonarr had no list, so series only came from manual requests (14 shows). The Watch app already ranked ~40 show ideas from your seeds but only as suggestions.
+What (watch-app/server.py): auto_loop() runs every 10 min; once a day after 10:00 Amsterdam it recomputes the picks and requests (Seerr, season 1 only, same as "Get it") the best-ranked show that is not in the library/requested, rated >= 7.0 with >= 300 votes, not Kids/News/Soap/Talk, not thumbed down, never picked before. It avoids the "because" seed of the last 3 picks so it's not Silo-alike every day. Picks are kept in watch-app-data/state.json "auto_shows"; new row "New shows added for you" (last 14 days) in the app (index.html shows it from 1 item). Next seasons: tracker.py, when you finish one.
+Cleanup (recs/cleanup_report.py, 07:30 daily): auto_remove_unstarted_picks(30) deletes from Sonarr (with files) a pick not started 30 days after it was picked (no played or in-progress episode). Dry run against the real library: a watched show kept, an unstarted one would be deleted, a missing one skipped.
+Tested offline (filters, 1/day, seed rotation, nothing-qualifies). First live pick: House of Cards (2013), Sonarr S1 of 6 monitored, profile HD-1080p, S01 pack downloading.
+Storage: about 10-20 GB per pick, ~1 a day at most -> about +0.4 TB/month before the 30-day removals and the watched-season deletions.
+Config: AUTO_SHOWS_PER_DAY / AUTO_HOUR / AUTO_MIN_VOTE(S) / AUTO_SKIP_GENRES at the top of the daily-pick section. Off: AUTO_SHOWS_PER_DAY = 0.
+Backups: watch-app/server.py.bak-2026-12-26, watch-app/static/index.html.bak-2026-12-26, recs/cleanup_report.py.bak-2026-12-26.

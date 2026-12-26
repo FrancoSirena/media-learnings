@@ -215,6 +215,48 @@ def auto_delete_watched_seasons(days=3):
             deleted.append("%s S%02d (%d eps)" % (s["title"], season, len(seps)))
     return deleted
 
+def auto_remove_unstarted_picks(days=30):
+    """Shows the Watch app picked by itself (watch-app-data/state.json "auto_shows") that you haven't
+    started 30 days after the pick: delete from Sonarr with their files. Started shows are left alone
+    (their watched seasons go via auto_delete_watched_seasons). The Watch app never re-picks a show."""
+    import time as _t
+    try:
+        picks = json.load(open("/home/franco_sirena/streamnico/watch-app-data/state.json")).get("auto_shows", [])
+    except Exception:
+        return []
+    old = [a for a in picks if _t.time() - a.get("ts", 0) > days * 86400]
+    if not old:
+        return []
+    series = {s.get("tmdbId"): s for s in get("http://127.0.0.1:8989/api/v3/series", SONARR_KEY)}
+    uid = jf("/Users")[0]["Id"]
+    started = set()
+    for it in jf("/Users/%s/Items?IncludeItemTypes=Series&Recursive=true&Fields=ProviderIds,RecursiveItemCount" % uid).get("Items", []):
+        ud, tm = it.get("UserData") or {}, (it.get("ProviderIds") or {}).get("Tmdb")
+        total = it.get("RecursiveItemCount") or 0
+        if tm and total and (ud.get("UnplayedItemCount") or 0) < total:
+            started.add(int(tm))
+    for ep in jf("/Users/%s/Items?IncludeItemTypes=Episode&Recursive=true&Filters=IsResumable&Fields=SeriesId" % uid).get("Items", []):
+        try:
+            sid = ep.get("SeriesId")
+            tm = (jf("/Users/%s/Items/%s" % (uid, sid)).get("ProviderIds") or {}).get("Tmdb") if sid else None
+            if tm:
+                started.add(int(tm))
+        except Exception:
+            pass
+    removed = []
+    for a in old:
+        s = series.get(a["tmdb"])
+        if not s or a["tmdb"] in started:
+            continue
+        try:
+            req = urllib.request.Request("http://127.0.0.1:8989/api/v3/series/%d?deleteFiles=true&addImportListExclusion=false" % s["id"],
+                                         headers={"X-Api-Key": SONARR_KEY}, method="DELETE")
+            urllib.request.urlopen(req, timeout=120)
+            removed.append("%s (picked %s, %.0f GB)" % (s["title"], a.get("day", "?"), (s.get("statistics") or {}).get("sizeOnDisk", 0) / 1e9))
+        except Exception as e:
+            print("   ! failed to remove unstarted pick", s["title"], e)
+    return removed
+
 report = "\n".join(L)
 removed = auto_dedup()
 if removed:
@@ -238,6 +280,12 @@ watched_seasons = auto_delete_watched_seasons(3)
 if watched_seasons:
     report += "\n\n[AUTO-DELETE-WATCHED-SEASONS] removed %d fully-watched season(s):" % len(watched_seasons)
     for t in watched_seasons:
+        report += "\n   - %s" % t
+
+unstarted = auto_remove_unstarted_picks(30)
+if unstarted:
+    report += "\n\n[AUTO-REMOVE-UNSTARTED-PICKS] removed %d show(s) the Watch app picked that weren't started in 30 days:" % len(unstarted)
+    for t in unstarted:
         report += "\n   - %s" % t
 
 open("/home/franco_sirena/streamnico/recs/cleanup-report.txt", "w").write(report)
