@@ -107,13 +107,23 @@ def watch_seeds():
         w = min(3.0, 0.4 + watched / 4) * age_w(ud) if watched else 0.0
         if ud.get("Likes") or ud.get("IsFavorite"):
             w += 3
-        if w:
+        w = max(w, 1.0)          # every show you have counts as taste, even before you watch it
+        if True:
             seeds.append({"type": "tv", "tmdb": int(tm), "name": it["Name"], "w": w,
                           "liked": bool(ud.get("Likes") or ud.get("IsFavorite"))})
     for key, r in state.get("watch_ratings", {}).items():      # thumbs given in this app
         if r["v"] > 0:
             t, tm = key.split(":")
             seeds.append({"type": t, "tmdb": int(tm), "name": r["name"], "w": 2.5, "liked": True})
+    best = {}                                                   # one seed per title, liked/strongest wins
+    for sd in seeds:
+        k = (sd["type"], sd["tmdb"])
+        if k in best:
+            best[k]["w"] = max(best[k]["w"], sd["w"]) + (0.5 if sd["liked"] != best[k]["liked"] else 0)
+            best[k]["liked"] = best[k]["liked"] or sd["liked"]
+        else:
+            best[k] = dict(sd)
+    seeds = list(best.values())
     seeds.sort(key=lambda s: -s["w"])
     return seeds
 
@@ -126,7 +136,7 @@ def compute_watch():
     played = {"%s:%d" % (s["type"], s["tmdb"]) for s in seeds}
     cand, why, by_seed = {}, collections.defaultdict(list), {}
     score = collections.Counter()
-    for sd in seeds[:16]:
+    for sd in seeds[:30]:
         try:
             res = seerr("/%s/%d/recommendations?page=1" % (sd["type"], sd["tmdb"])).get("results") or []
         except Exception as e:
@@ -196,7 +206,7 @@ def compute_watch():
 # ---------------------------------------------------------------- daily show pick
 # Like Radarr's TMDB Popular list does for movies, but from your own taste: once a day the best-ranked
 # show you don't have yet is requested (season 1; tracker.py adds the next season when you finish one).
-# recs/cleanup_report.py removes a pick you haven't started after 30 days; a pick is never picked again.
+# Nothing is ever deleted automatically (on request); a pick is never picked again.
 AUTO_SHOWS_PER_DAY = 1
 AUTO_HOUR = 10                              # local time (TZ Europe/Amsterdam)
 AUTO_MIN_VOTE, AUTO_MIN_VOTES = 7.0, 300

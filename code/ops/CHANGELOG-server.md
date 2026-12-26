@@ -386,3 +386,10 @@ Tested offline (filters, 1/day, seed rotation, nothing-qualifies). First live pi
 Storage: about 10-20 GB per pick, ~1 a day at most -> about +0.4 TB/month before the 30-day removals and the watched-season deletions.
 Config: AUTO_SHOWS_PER_DAY / AUTO_HOUR / AUTO_MIN_VOTE(S) / AUTO_SKIP_GENRES at the top of the daily-pick section. Off: AUTO_SHOWS_PER_DAY = 0.
 Backups: watch-app/server.py.bak-2026-12-26, watch-app/static/index.html.bak-2026-12-26, recs/cleanup_report.py.bak-2026-12-26.
+
+## 2026-12-26 (later): never delete downloaded series; all owned shows are taste seeds
+On request ("do not delete any of the ones downloaded; use those as basis for my taste; I like all of those"):
+- recs/cleanup_report.py: both series deletions are off: auto_remove_unstarted_picks(30) (added earlier today, never ran) and auto_delete_watched_seasons(3) (older; cleanup.log shows it never deleted anything). Watched MOVIE files are still removed 3 days after watching (unchanged).
+- watch-app/server.py: every show in Jellyfin is a seed (weight at least 1.0, even unwatched), seeds are de-duplicated per title, and up to 30 seeds are used (was 16). The 14 shows in the library were given a thumbs-up in the Watch app (watch_ratings), so they count as liked. Result: 22 seeds, 68 distinct show suggestions (was ~40, mostly via Silo); "Top picks for you" is 14 shows out of 15.
+- Silo and the other shows were never touched: the earlier "would delete Silo" was a dry run with DELETE intercepted.
+Backups: watch-app/server.py.bak-2026-12-26, recs/cleanup_report.py.bak-2026-12-26 (from before today's changes).

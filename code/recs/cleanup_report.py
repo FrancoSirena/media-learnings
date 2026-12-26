@@ -276,13 +276,14 @@ if watched:
     for t in watched:
         report += "\n   - %s" % t
 
-watched_seasons = auto_delete_watched_seasons(3)
+# 2026-12-26: off on request: never delete downloaded series (watched or not)
+watched_seasons = []  # auto_delete_watched_seasons(3)
 if watched_seasons:
     report += "\n\n[AUTO-DELETE-WATCHED-SEASONS] removed %d fully-watched season(s):" % len(watched_seasons)
     for t in watched_seasons:
         report += "\n   - %s" % t
 
-unstarted = auto_remove_unstarted_picks(30)
+unstarted = []  # auto_remove_unstarted_picks(30): off on request, never delete downloaded series
 if unstarted:
     report += "\n\n[AUTO-REMOVE-UNSTARTED-PICKS] removed %d show(s) the Watch app picked that weren't started in 30 days:" % len(unstarted)
     for t in unstarted:
