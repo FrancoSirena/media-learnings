@@ -25,11 +25,11 @@ BAD_RTT_MS = 30.0
 BAD_LOSS = 0.10
 BAD_FOR = 6            # consecutive bad samples (= 1 minute) before alerting
 ALERT_EVERY = 2 * 3600
-TV_IP = "192.168.68.59"   # the capped TV whose address change is emailed (TV 2 is capped too, see KNOWN_TVS)
+TV_IP = "192.168.68.59"   # TV 1 (uncapped since 2026-12-27; TV 2 keeps the 15 Mbit/s cap, see KNOWN_TVS)
 # Every TV in the house, by address. A Samsung playing from an address not listed here
 # gets one email (the capped TV may have moved). Add new TVs here.
 KNOWN_TVS = {
-    "192.168.68.59": "TV 1 (15 Mbit/s cap)",
+    "192.168.68.59": "TV 1 (no cap, since 2026-12-27)",
     "192.168.68.68": "TV 2 (15 Mbit/s cap)",
 }
 

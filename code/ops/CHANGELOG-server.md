@@ -404,3 +404,11 @@ What (watch-app/server.py):
 Sonarr note: setting a season unmonitored via PUT /series also unmonitors its episodes, so episode monitoring must be set after any series PUT.
 House of Cards converted: removed the 52.5 GB S01 pack at 3% (not blocklisted), S1E1-E2 monitored only: E01 2.4 GB + E02 2.1 GB (1080p NF WEB-DL) downloading.
 Tested offline with fake Sonarr/Seerr/Jellyfin: no single-episode release -> skipped and removed; available -> E1-E2 monitored + searched; not watching -> nothing; watching -> S1 monitored + SeasonSearch once.
+
+## 2026-12-27: TV 1 uncapped again (automatic quality), TV 2 keeps the 15 Mbit/s cap
+Why: to see whether TV 1 can do better without the server-side cap (Moonfin/Jellyfin decide automatically).
+What: Jellyfin LocalNetworkSubnets 192.168.68.58/32 -> 192.168.68.58/31, so 192.168.68.59 (TV 1) is "local" again and RemoteClientBitrateLimit (15 Mbit/s) no longer applies to it. Checked in code that only .59 was added; .68 (TV 2) is still the only non-local address in 192.168.68.0/24. Jellyfin restarted while nothing played; log "Used LAN subnets" shows 192.168.68.58/31.
+Labels: tv_wifi_monitor KNOWN_TVS "TV 1 (no cap, since 2026-12-27)", Grafana legend "TV 1" / "TV 2 (capped)".
+Not a limit: streamnico-pacing (fq maxrate 120 Mbit/s per flow) is above the largest file (92 Mbit/s); left as is.
+To judge it: Grafana "TV Wi-Fi ping" per TV and ops/tv_wifi.log (PlayMethod, ping, server out Mbit/s).
+Rollback: restore ops/jellyfin-network.xml.bak-2026-12-27 to jellyfin/network.xml, docker restart jellyfin (when nothing plays).

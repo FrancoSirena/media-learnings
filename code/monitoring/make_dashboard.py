@@ -43,7 +43,7 @@ def row(title):
 
 SDA_BUSY = 'rate(system_disk_io_time_seconds_total{device="sda"}[$__rate_interval]) * 100'
 # One series per TV: the IP in each tv_wifi.log line is mapped to a name (KNOWN_TVS in ops/tv_wifi_monitor.py).
-TV_NAME = ('label_format tv=`{{ if eq .ip "192.168.68.59" }}TV 1 (capped){{ else if eq .ip "192.168.68.68" }}TV 2 (capped)'
+TV_NAME = ('label_format tv=`{{ if eq .ip "192.168.68.59" }}TV 1{{ else if eq .ip "192.168.68.68" }}TV 2 (capped)'
            '{{ else }}{{ .ip }}{{ end }}`')
 PING_BY_TV = ('avg by (tv) (avg_over_time({service_name="tv_wifi.log"} |~ "ping avg" '
               '| regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | ' + TV_NAME + ' | unwrap ping [%s]))')
