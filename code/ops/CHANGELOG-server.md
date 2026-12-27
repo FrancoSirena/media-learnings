@@ -412,3 +412,8 @@ Labels: tv_wifi_monitor KNOWN_TVS "TV 1 (no cap, since 2026-12-27)", Grafana leg
 Not a limit: streamnico-pacing (fq maxrate 120 Mbit/s per flow) is above the largest file (92 Mbit/s); left as is.
 To judge it: Grafana "TV Wi-Fi ping" per TV and ops/tv_wifi.log (PlayMethod, ping, server out Mbit/s).
 Rollback: restore ops/jellyfin-network.xml.bak-2026-12-27 to jellyfin/network.xml, docker restart jellyfin (when nothing plays).
+
+## 2026-12-27 (evening): TV 1 capped again at 15 Mbit/s: uncapped it lagged
+Evidence (ops/tv_wifi.log, I Play Rocky, DirectStream, uncapped): server out ~21 Mbit/s average, 25.8 peak; whenever the stream pushed past ~20 Mbit/s the TV's ping went from 7 ms to 100-540 ms (186 of 400 samples bad), "degraded" alert at 18:50; server idle (disk 0-6 %, qBittorrent 0). So TV 1's Wi-Fi tops out around 20 Mbit/s; the old 15 Mbit/s cap (not 20) was restored, since 20 would sit right at the lag point.
+What: LocalNetworkSubnets back to 192.168.68.58/32 (TV 1 at .59 remote again -> RemoteClientBitrateLimit 15 Mbit/s; TV 2 unchanged). Jellyfin restarted during playback on request (stream stops ~10 s; the cap only applies to newly started streams anyway). Labels back to "TV 1 (15 Mbit/s cap)" / "TV 1 (capped)".
+Backup of the uncapped state: ops/jellyfin-network.xml.bak-2026-12-27b.
