@@ -417,3 +417,15 @@ Rollback: restore ops/jellyfin-network.xml.bak-2026-12-27 to jellyfin/network.xm
 Evidence (ops/tv_wifi.log, I Play Rocky, DirectStream, uncapped): server out ~21 Mbit/s average, 25.8 peak; whenever the stream pushed past ~20 Mbit/s the TV's ping went from 7 ms to 100-540 ms (186 of 400 samples bad), "degraded" alert at 18:50; server idle (disk 0-6 %, qBittorrent 0). So TV 1's Wi-Fi tops out around 20 Mbit/s; the old 15 Mbit/s cap (not 20) was restored, since 20 would sit right at the lag point.
 What: LocalNetworkSubnets back to 192.168.68.58/32 (TV 1 at .59 remote again -> RemoteClientBitrateLimit 15 Mbit/s; TV 2 unchanged). Jellyfin restarted during playback on request (stream stops ~10 s; the cap only applies to newly started streams anyway). Labels back to "TV 1 (15 Mbit/s cap)" / "TV 1 (capped)".
 Backup of the uncapped state: ops/jellyfin-network.xml.bak-2026-12-27b.
+
+## 2026-12-27: Android Auto app for the music app ("Streamnico Music")
+Why: play the music app in the car through Android Auto. Android Auto shows sideloaded media apps once "Unknown sources" is on in Android Auto's developer settings (tap the version 10x).
+What: native Android app (Kotlin, Media3 1.5.1 MediaLibraryService + ExoPlayer), source in code/android-auto/ (built in ~/projects/streamnico-auto on the Mac). The car draws the screens; the app supplies:
+- tabs Playlists / Mixes (Top played + genre mixes) / Recent (albums) / Artists (artist -> albums -> songs); every list starts with "Shuffle"; tapping a song queues the whole list from it
+- search button and voice ("play BR Metal on Streamnico": playlist/mix by name, then artist, album, song)
+- covers via a content:// provider (Android Auto doesn't load http): /img/<id> or /dzcover (Deezer keys are already URL-encoded; the http->https redirect to Deezer's CDN is followed by hand, 300x300)
+- streams /stream/<id> (range requests, seeking works); plays logged to /api/play with why "android-auto" (>= 1 s), like the web app
+- server: http://streamnico:8091 (Tailscale MagicDNS, works anywhere with Tailscale on), fallback http://192.168.68.81:8091; library cached on the phone
+- targetSdk 34 on purpose: with 35 Android 15 denies audio focus to background apps ("Focus request DENIED"), and a car player starts in the background
+Tested in an Android 15 emulator (instrumented test CarFlowTest driving it like Android Auto, via a MediaBrowser, against the real music app through an SSH tunnel): 4 tabs, 14 playlists, 9 mixes, 40 recent albums, 66 artists; Deezer cover 43 KB; tap song 4 of BR Metal -> queue 50 from index 3, playing; next, seek to 60 s; search "angra" 56 results; voice "br metal" playing; plays logged. Test plays removed from plays.jsonl afterwards. Not tested: a real car / Android Auto's own Desktop Head Unit (needs the Android Auto app signed in).
+APK: http://192.168.68.81:8091/android/StreamnicoMusic-1.0.apk (music-app/static/android/), sha256 01334fa48149df973e379b672a4cae0ee97bedfe98b3bc10e4e2638fbb73cedc. Build: JAVA_HOME=$(brew --prefix openjdk@17) ./gradlew assembleRelease.

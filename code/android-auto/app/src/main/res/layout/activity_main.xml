@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="16dp" android:fitsSystemWindows="true">
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="@string/app_name" android:textSize="22sp" android:textStyle="bold" />
+
+    <TextView android:id="@+id/now" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:text="Nothing playing" android:textSize="16sp" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/prev" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Prev" />
+        <Button android:id="@+id/play" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Play" />
+        <Button android:id="@+id/next" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Next" />
+    </LinearLayout>
+
+    <ListView android:id="@+id/lists" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="13sp" android:layout_marginTop="8dp" />
+    <EditText android:id="@+id/primary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="Server (Tailscale), e.g. http://streamnico:8091" android:inputType="textUri" android:textSize="14sp" />
+    <EditText android:id="@+id/fallback" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="Server at home, e.g. http://192.168.68.81:8091" android:inputType="textUri" android:textSize="14sp" />
+    <Button android:id="@+id/save" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Save and test" />
+</LinearLayout>
