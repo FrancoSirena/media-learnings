@@ -76,7 +76,7 @@
    },
    "targets": [
     {
-     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if eq .ip \"192.168.68.59\" }}TV 1{{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [2m]))",
+     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if or (eq .ip \"192.168.68.58\") (eq .ip \"192.168.68.59\") }}TV 1{{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [2m]))",
      "refId": "A",
      "datasource": {
       "type": "loki",
@@ -332,7 +332,7 @@
    },
    "targets": [
     {
-     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if eq .ip \"192.168.68.59\" }}TV 1{{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [$__auto]))",
+     "expr": "avg by (tv) (avg_over_time({service_name=\"tv_wifi.log\"} |~ \"ping avg\" | regexp `(?P<ip>[0-9.]+) \\| .* ping avg (?P<ping>[0-9]+)ms` | label_format tv=`{{ if or (eq .ip \"192.168.68.58\") (eq .ip \"192.168.68.59\") }}TV 1{{ else if eq .ip \"192.168.68.68\" }}TV 2 (capped){{ else }}{{ .ip }}{{ end }}` | unwrap ping [$__auto]))",
      "legendFormat": "{{tv}}",
      "queryType": "range",
      "refId": "A",

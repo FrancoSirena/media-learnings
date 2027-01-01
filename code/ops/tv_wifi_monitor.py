@@ -25,11 +25,12 @@ BAD_RTT_MS = 30.0
 BAD_LOSS = 0.10
 BAD_FOR = 6            # consecutive bad samples (= 1 minute) before alerting
 ALERT_EVERY = 2 * 3600
-TV_IP = "192.168.68.59"   # TV 1 uncapped (5 GHz); TV 2 has the 15 Mbit/s cap (see KNOWN_TVS)
+TV_IP = "192.168.68.58"   # TV 1 uncapped (5 GHz); TV 2 has the 15 Mbit/s cap (see KNOWN_TVS)
 # Every TV in the house, by address. A Samsung playing from an address not listed here
 # gets one email (the capped TV may have moved). Add new TVs here.
 KNOWN_TVS = {
-    "192.168.68.59": "TV 1 (no cap, 5 GHz, since 2026-12-27 evening)",
+    "192.168.68.58": "TV 1 (no cap, 5 GHz; address since 2027-01-01)",
+    "192.168.68.59": "TV 1 (its address 2026-12-27 to 2027-01-01)",
     "192.168.68.68": "TV 2 (15 Mbit/s cap)",
 }
 
