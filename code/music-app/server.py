@@ -15,6 +15,7 @@ import os
 import random
 import re
 import struct
+import sys
 import threading
 import time
 import traceback
@@ -24,6 +25,9 @@ import urllib.error
 import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import smartmix   # playlist refresh + suggested mixes (smartmix.py, own SQLite: DATA/smartmix.db)
+import podcasts   # Library > Podcasts (podcasts.py): its own data, never in the music play log
 
 JF = os.environ.get("JELLYFIN_URL", "http://jellyfin:8096")
 JF_TOKEN = os.environ.get("JELLYFIN_TOKEN", "")
@@ -42,7 +46,8 @@ METADATA_PROFILE = 1                # Lidarr "Standard"
 os.makedirs(DATA, exist_ok=True)
 PLAYS = os.path.join(DATA, "plays.jsonl")
 STATE = os.path.join(DATA, "state.json")
-DISCOVER = os.path.join(DATA, "discover.json")
+DISCOVER = os.path.join(DATA, "discover.json")       # the default user's; others: discover-<uid>.json
+DEFAULT_USER = "franco"
 lock = threading.RLock()
 
 
@@ -147,10 +152,9 @@ def load_state():
         st = json.load(open(STATE))
     except Exception:
         st = {}
-    st.setdefault("ratings", {})      # artist key -> {"name":..,"v":1|-1}
-    st.setdefault("playlists", {})    # name -> [song ids]
-    st.setdefault("wants", [])        # album requests
+    st.setdefault("wants", [])        # album requests (shared; "by" = user id who asked)
     if not st.get("migrated"):
+        st.setdefault("ratings", {}); st.setdefault("playlists", {})
         try:
             for n, v in json.load(open(OLD_RATINGS)).items():
                 st["ratings"][norm(n)] = {"name": n, "v": v}
@@ -162,6 +166,18 @@ def load_state():
         except Exception:
             pass
         st["migrated"] = True
+    # Profiles: the song library and album requests are shared; thumbs, playlists and plays are per user.
+    # The data from before profiles (and the Spotify snapshot) belongs to the first user, "franco".
+    if "users" not in st:
+        st["users"] = {DEFAULT_USER: {"name": "Franco", "ratings": st.pop("ratings", {}),
+                                      "playlists": st.pop("playlists", {}), "spotify": True,
+                                      "created": time.time()}}
+    st.pop("ratings", None); st.pop("playlists", None)
+    for u in st["users"].values():
+        u.setdefault("ratings", {}); u.setdefault("playlists", {})
+        u.setdefault("albums", {})     # album key -> {"name", "a", "v": 1|-1}
+        u.setdefault("songs", {})      # song id -> {"t", "a", "v": -1}  (a song like = "Liked songs")
+    st.setdefault("cast_user", DEFAULT_USER)
     return st
 
 
@@ -175,17 +191,203 @@ state = load_state()
 save_state(state)
 
 
-def read_plays():
+def read_plays(uid=None):
+    """Plays logged here; uid=None: everyone's. Plays from before profiles have no "u": the default user's."""
     out = []
     try:
         for line in open(PLAYS):
             try:
-                out.append(json.loads(line))
+                p = json.loads(line)
             except Exception:
-                pass
+                continue
+            if uid is None or p.get("u", DEFAULT_USER) == uid:
+                out.append(p)
     except FileNotFoundError:
         pass
     return out
+
+
+def user(uid):
+    """A profile's own data: {"name", "ratings": artist key -> {"name","v"}, "playlists": name -> [ids], "spotify"}."""
+    return state["users"].get(uid) or state["users"][DEFAULT_USER]
+
+
+def ratings(uid):
+    return user(uid)["ratings"]
+
+
+# ---------------------------------------------------------------- Spotify export import (per profile)
+# Anyone can ask Spotify for their data (Account privacy page -> Download your data) and upload the zip here.
+# Kept: time, artist, track, album, ms played, skipped. Everything else in the export (IP, device...) is dropped.
+SPOTIFY_MAX = 400 * 1024 * 1024
+_sp_cache = {}
+
+
+def sp_paths(uid):
+    base = os.path.join(DATA, "spotify-%s" % re.sub(r"[^a-z0-9]", "", uid))
+    return base + "-streams.json.gz", base + ".json"
+
+
+def _sp_ts(v):
+    import datetime
+    v = (v or "").strip()
+    for f in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(v, f).replace(tzinfo=datetime.timezone.utc).timestamp()
+        except ValueError:
+            pass
+    try:
+        return datetime.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def sp_rows(data):
+    """Streams from one Spotify JSON file: [ts, artist, track, album, ms, skipped]. Podcasts/videos are skipped."""
+    out = []
+    if not isinstance(data, list):
+        return out
+    for r in data:
+        if not isinstance(r, dict):
+            continue
+        if "ms_played" in r:                                  # Extended streaming history
+            a, t = r.get("master_metadata_album_artist_name"), r.get("master_metadata_track_name")
+            ts, ms, al = _sp_ts(r.get("ts")), r.get("ms_played"), r.get("master_metadata_album_album_name") or ""
+            sk = bool(r.get("skipped"))
+        elif "msPlayed" in r:                                 # Account data (last year)
+            a, t = r.get("artistName"), r.get("trackName")
+            ts, ms, al, sk = _sp_ts(r.get("endTime")), r.get("msPlayed"), "", False
+        else:
+            continue
+        if not a or not t or ts is None or not isinstance(ms, (int, float)):
+            continue
+        out.append([int(ts), a, t, al, int(ms), sk])
+    return out
+
+
+def sp_parse(raw):
+    """Streams from an uploaded .zip (Spotify's download) or a single .json file from it."""
+    if raw[:2] == b"PK":
+        import io
+        import zipfile
+        out = []
+        try:
+            z = zipfile.ZipFile(io.BytesIO(raw))
+        except zipfile.BadZipFile:
+            raise ValueError("That zip file looks damaged. Try downloading it again from Spotify's email.")
+        files = []
+        for n in z.namelist():
+            low = n.lower().replace("\\", "/")
+            base = low.rsplit("/", 1)[-1]
+            if base.endswith(".json") and "__macosx" not in low and not base.startswith(".") \
+                    and "video" not in base and "podcast" not in base:
+                files.append((0 if "streaming" in base else 1, n))
+        for pri in (0, 1):          # the streaming history files; any other JSON only if those gave nothing
+            for _, n in (f for f in files if f[0] == pri):
+                try:
+                    out += sp_rows(json.loads(z.read(n).decode("utf-8-sig")))
+                except Exception:
+                    log("spotify import: skipped", n)
+            if out:
+                break
+        return out
+    try:
+        return sp_rows(json.loads(raw.decode("utf-8-sig")))
+    except Exception:
+        raise ValueError("That isn't a file from Spotify's data download. Upload the .zip from Spotify's email.")
+
+
+def sp_load_streams(uid):
+    f, _ = sp_paths(uid)
+    try:
+        return json.loads(gzip.decompress(open(f, "rb").read()))
+    except FileNotFoundError:
+        return []
+
+
+def sp_import(uid, raw):
+    new = sp_parse(raw)
+    if not new:
+        raise ValueError("No songs found in that file. It should be the .zip from Spotify's \"your data is ready\" "
+                         "email (Account data or Extended streaming history).")
+    old = sp_load_streams(uid)
+    old_plays = (sp_summary(uid) or {}).get("plays", 0)
+    # The same stream can come in both packages (account data has minutes, extended has seconds): one per minute
+    seen, merged = set(), []
+    for r in sorted(old + new, key=lambda r: (r[0], -len(r[3] or ""))):
+        m, a, t = r[0] // 60, norm(r[1]), norm(r[2])
+        if any((m + dm, a, t) in seen for dm in (-1, 0, 1)):   # minutes may be rounded differently
+            continue
+        seen.add((m, a, t)); merged.append(r)
+    f, sf = sp_paths(uid)
+    open(f + ".tmp", "wb").write(gzip.compress(json.dumps(merged, ensure_ascii=False, separators=(",", ":")).encode()))
+    os.replace(f + ".tmp", f)
+    summ = sp_summarize(merged)
+    json.dump(summ, open(sf + ".tmp", "w"), ensure_ascii=False)
+    os.replace(sf + ".tmp", sf)
+    _sp_cache.pop(uid, None)
+    log("spotify import[%s]: +%d streams in the file, %d total" % (uid, len(new), len(merged)))
+    return summ, summ["plays"] - old_plays
+
+
+def sp_summarize(streams):
+    """Artists and songs ranked by listening time, recent years counting more (1-year half-life).
+    A stream under 30 s counts as a skip."""
+    now = time.time()
+    arts, trks = {}, {}
+    for ts, a, t, al, ms, sk in streams:
+        w = ms / 60000.0 * 0.5 ** (max(now - ts, 0) / 86400 / 365)
+        x = arts.setdefault(norm(a), {"name": a, "plays": 0, "skips": 0, "mins": 0.0, "w": 0.0})
+        x["mins"] += ms / 60000.0; x["w"] += w
+        if ms < 30000:
+            x["skips"] += 1
+            continue
+        x["plays"] += 1
+        y = trks.setdefault(norm(a) + "|" + _title_key(t), {"a": a, "t": t, "plays": 0, "w": 0.0})
+        y["plays"] += 1; y["w"] += w
+    top_a = sorted(arts.items(), key=lambda kv: -kv[1]["w"])[:300]
+    return {"at": int(now), "streams": len(streams),
+            "plays": sum(x["plays"] for x in arts.values()),
+            "first": min((r[0] for r in streams), default=0), "last": max((r[0] for r in streams), default=0),
+            "hours": round(sum(x["mins"] for x in arts.values()) / 60),
+            "extended": any(r[3] for r in streams),
+            "artists": [dict(v, k=k, mins=round(v["mins"]), w=round(v["w"], 2)) for k, v in top_a],
+            "tracks": [dict(v, w=round(v["w"], 2)) for v in sorted(trks.values(), key=lambda v: -v["w"])[:300]]}
+
+
+def sp_summary(uid):
+    """The profile's imported Spotify summary, or None."""
+    _, sf = sp_paths(uid)
+    try:
+        m = os.path.getmtime(sf)
+    except OSError:
+        return None
+    hit = _sp_cache.get(uid)
+    if not hit or hit[0] != m:
+        hit = _sp_cache[uid] = (m, json.load(open(sf)))
+    return hit[1]
+
+
+def sp_remove(uid):
+    for f in sp_paths(uid):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    _sp_cache.pop(uid, None)
+
+
+def sp_fade(summ, now):
+    """Like the old snapshot: the import fades (90-day half-life from its last stream) as plays here take over."""
+    return 0.5 ** (max(now - summ["last"], 0) / 86400 / 90)
+
+
+def user_slug(name):
+    base = norm(name)[:24] or "user"
+    k, i = base, 2
+    while k in state["users"]:
+        k, i = "%s%d" % (base, i), i + 1
+    return k
 
 
 # ---------------------------------------------------------------- library
@@ -201,9 +403,11 @@ def user_id():
 
 
 def build_library():
+    gone = trashed_ids()     # deleted here; Jellyfin drops them at its next scan
     items = jf("/Users/%s/Items?IncludeItemTypes=Audio&Recursive=true&Limit=20000"
-               "&Fields=Genres,DateCreated,ProductionYear,ParentIndexNumber,MediaSources"
+               "&Fields=Genres,DateCreated,ProductionYear,ParentIndexNumber,MediaSources,Path"
                "&EnableUserData=true" % user_id())["Items"]
+    items = [s for s in items if s["Id"] not in gone]
     # canonical artist display name = most frequent spelling per key
     spell = collections.defaultdict(collections.Counter)
     for s in items:
@@ -222,6 +426,8 @@ def build_library():
         ms = (s.get("MediaSources") or [{}])[0]
         ast = [x for x in ms.get("MediaStreams") or [] if x.get("Type") == "Audio"]
         _fmt[s["Id"]] = ((ms.get("Container") or "").lower(), ((ast[0].get("Codec") if ast else "") or "").lower())
+        if s.get("Path"):
+            _path[s["Id"]] = s["Path"]
         song = {
             "id": s["Id"], "t": s.get("Name") or "", "a": artist, "ak": ak,
             "fa": ", ".join(s.get("Artists") or []) or artist,
@@ -280,15 +486,24 @@ def lib_index():
 HALF_LIFE_DAYS = 45.0
 
 
-def taste():
-    """Artist scores. Plays here (and skips) dominate over time; the frozen Spotify
-    snapshot is a starting point that fades out."""
+def taste(uid=DEFAULT_USER):
+    """Artist scores for one profile. Their plays here (and skips) dominate over time; the frozen Spotify
+    snapshot (only for the profile it belongs to) is a starting point that fades out."""
     d, by_id, by_artist = lib_index()
     names = {}
     score = collections.Counter()
     now = time.time()
-    # 1) Spotify snapshot, fading with a 90-day half-life from when it was taken
+    # 1) Spotify: the profile's imported history if there is one, else (franco) the Dec 13 top-lists snapshot
+    imp = sp_summary(uid)
+    if imp and imp["artists"]:
+        fade, wmax = sp_fade(imp, now), imp["artists"][0]["w"] or 1
+        for x in imp["artists"][:100]:
+            names.setdefault(x["k"], x["name"])
+            n = x["plays"] + x["skips"]
+            score[x["k"]] += 13 * math.sqrt(max(x["w"], 0) / wmax) * (1 - 0.5 * x["skips"] / n if n else 1) * fade
     try:
+        if imp or not user(uid).get("spotify"):
+            raise LookupError
         sp = json.load(open(SPOTIFY_FILE))
         snap_age = (now - os.path.getmtime(SPOTIFY_FILE)) / 86400
         fade = 0.5 ** (snap_age / 90)
@@ -305,7 +520,7 @@ def taste():
     except Exception:
         pass
     # 2) Plays in this app: full listen +1, skip in the first 30 s -0.6, decayed
-    for p in read_plays():
+    for p in read_plays(uid):
         s = by_id.get(p.get("id"))
         k = s["ak"] if s else norm(p.get("a", ""))
         if not k:
@@ -318,21 +533,44 @@ def taste():
             score[k] -= 0.6 * w
         else:
             score[k] += min(1.0, secs / dur + 0.2) * w
-    # 3) Plays from other Jellyfin clients (Finamp etc.): only the part this app didn't log
-    mine = collections.Counter(p.get("id") for p in read_plays() if p.get("secs", 0) >= 30)
-    for s in d["songs"]:
-        extra = s["jfp"] - mine.get(s["id"], 0)
-        if extra > 0:
-            score[s["ak"]] += 0.5 * extra; names.setdefault(s["ak"], s["a"])
+    # 3) Plays from other Jellyfin clients (Finamp etc.): only the part this app didn't log (anyone's).
+    #    There is one Jellyfin account, so those count for the default profile only.
+    if uid == DEFAULT_USER:
+        mine = collections.Counter(p.get("id") for p in read_plays() if p.get("secs", 0) >= 30)
+        for s in d["songs"]:
+            extra = s["jfp"] - mine.get(s["id"], 0)
+            if extra > 0:
+                score[s["ak"]] += 0.5 * extra; names.setdefault(s["ak"], s["a"])
     # 4) Thumbs
-    for k, r in state["ratings"].items():
+    for k, r in ratings(uid).items():
         names.setdefault(k, r["name"])
         score[k] += 8 if r["v"] > 0 else -100
+    # 5) Albums and songs you like or don't: they move their artist, less than an artist thumb
+    for alk, r in user(uid)["albums"].items():
+        k = alk.split("|")[0]
+        names.setdefault(k, r.get("a") or k)
+        score[k] += 3 if r["v"] > 0 else -2
+    per = collections.Counter()
+    for sid in user(uid)["playlists"].get("Liked songs", []):
+        sg = by_id.get(sid)
+        if sg:
+            per[sg["ak"]] += 1.5
+    for sid, r in user(uid)["songs"].items():
+        sg = by_id.get(sid)
+        k = sg["ak"] if sg else norm(r.get("a", ""))
+        if k:
+            per[k] -= 1
+    for k, v in per.items():
+        score[k] += max(-4, min(6, v))
     return score, names
 
 
 # ---------------------------------------------------------------- discover
-_disc = {"ts": 0, "data": None, "running": False, "plays_at": 0}
+_discs = {}   # uid -> {"ts", "data", "running", "plays_at"}
+
+
+def disc_file(uid):
+    return DISCOVER if uid == DEFAULT_USER else os.path.join(DATA, "discover-%s.json" % re.sub(r"[^a-z0-9]", "", uid))
 
 
 def lib_album_keys(by_artist):
@@ -352,19 +590,25 @@ def suggest_artist_card(a, because):
     return card
 
 
-def compute_discover():
+def compute_discover(uid=DEFAULT_USER):
     t0 = time.time()
     d, by_id, by_artist = lib_index()
-    score, names = taste()
+    score, names = taste(uid)
     have = set(by_artist)
     try:
         for a in lidarr("/artist"):
             have.add(norm(a["artistName"]))
     except Exception:
         pass
-    disliked = {k for k, r in state["ratings"].items() if r["v"] < 0}
+    disliked = {k for k, r in ratings(uid).items() if r["v"] < 0}
     seeds = [k for k, v in score.most_common(40) if v > 0][:12]
-    liked = {k for k, r in state["ratings"].items() if r["v"] > 0}
+    if len(seeds) < 6:   # new profile, little played yet: fill up with the artists the library has most of
+        for k, v in sorted(by_artist.items(), key=lambda kv: -len(kv[1])):
+            if len(seeds) >= 6:
+                break
+            if k not in disliked and k not in seeds:
+                seeds.append(k); names.setdefault(k, v[0]["a"])
+    liked = {k for k, r in ratings(uid).items() if r["v"] > 0}
     rows, seen = [], set(have) | disliked | liked | set(seeds)
     related_of = {}
     cross = collections.Counter()
@@ -433,7 +677,8 @@ def compute_discover():
         cands = [x for x in als if x.get("record_type") == "album"
                  and not re.search(r"\blive\b|greatest|best of|collection|anthology|karaoke", x["title"], re.I)
                  and k + "|" + norm_album(x["title"]) not in lib_albums
-                 and k + "|" + norm_album(x["title"]) not in wanted]
+                 and k + "|" + norm_album(x["title"]) not in wanted
+                 and (user(uid)["albums"].get(k + "|" + norm_album(x["title"])) or {}).get("v", 0) >= 0]
         cands.sort(key=lambda x: -(x.get("fans") or 0))
         for x in cands[:(2 if k in by_artist else 3)]:
             missing.append({"name": names[k], "dz": x["id"], "t": x["title"], "y": (x.get("release_date") or "")[:4],
@@ -457,30 +702,33 @@ def compute_discover():
         for r in rel:
             if k not in radio.setdefault(r, []):
                 radio[r].append(k)
-    out = {"ts": int(time.time()), "rows": rows, "radio": radio,
+    out = {"ts": int(time.time()), "rows": rows, "radio": radio, "user": uid,
            "top": [{"k": k, "name": names[k], "score": round(score[k], 2)} for k in seeds]}
-    tmp = DISCOVER + ".tmp"
-    json.dump(out, open(tmp, "w"), ensure_ascii=False)
-    os.replace(tmp, DISCOVER)
-    log("discover: %d rows in %.0fs, seeds=%s" % (len(rows), time.time() - t0, [names[k] for k in seeds[:6]]))
+    f = disc_file(uid)
+    json.dump(out, open(f + ".tmp", "w"), ensure_ascii=False)
+    os.replace(f + ".tmp", f)
+    log("discover[%s]: %d rows in %.0fs, seeds=%s" % (uid, len(rows), time.time() - t0, [names[k] for k in seeds[:6]]))
     return out
 
 
-def discover(kick=False):
+def discover(uid=DEFAULT_USER, kick=False):
+    _disc = _discs.setdefault(uid, {"ts": 0, "data": None, "running": False, "plays_at": 0})
     if _disc["data"] is None:
         try:
-            _disc["data"] = json.load(open(DISCOVER))
+            _disc["data"] = json.load(open(disc_file(uid)))
             _disc["ts"] = _disc["data"].get("ts", 0)
         except Exception:
             pass
     stale = time.time() - _disc["ts"] > 6 * 3600
-    n_plays = sum(1 for _ in open(PLAYS)) if os.path.exists(PLAYS) else 0
+    n_plays = len(read_plays(uid))
+    if not _disc["plays_at"]:
+        _disc["plays_at"] = n_plays
     if (kick or stale or _disc["data"] is None or n_plays - _disc["plays_at"] >= 25) and not _disc["running"]:
         _disc["running"] = True
 
         def run():
             try:
-                _disc["data"] = compute_discover(); _disc["ts"] = time.time(); _disc["plays_at"] = n_plays
+                _disc["data"] = compute_discover(uid); _disc["ts"] = time.time(); _disc["plays_at"] = n_plays
             except Exception:
                 log("discover failed:", traceback.format_exc())
             finally:
@@ -755,13 +1003,22 @@ def process_wants():
     monitored + searched -> downloaded. Only that album, never the discography."""
     changed = sweep_widened()
     for w in state["wants"]:
-        if w["status"] in ("done", "not_found", "check"):
+        if w["status"] in ("done", "not_found", "check") or w.get("cancelled"):
+            continue
+        if w.get("direct"):
+            if not someone_watching():
+                try:
+                    changed |= direct_step(w)
+                except Exception as e:
+                    log("direct %s - %s: %s" % (w["artist"], w["album"], e))
             continue
         try:
             had = w.get("lidarr_artist")
             a, added = resolve_artist(w)
             if not a:
-                w.update(status="not_found", note="Lidarr has no artist called %s" % w["artist"]); changed = True
+                if not go_direct(w, "no such artist"):
+                    w.update(status="not_found", note="Lidarr has no artist called %s" % w["artist"])
+                changed = True
                 continue
             if added:
                 w.update(status="adding_artist", since=time.time()); changed = True
@@ -822,8 +1079,10 @@ def process_wants():
                 if match and not answered:
                     w["loose_ok"] = True        # no AI verdict: keep the rule-based near match
                 else:
-                    w.update(status="not_found", note="Lidarr doesn't list this album" if albums
-                             else "Lidarr has no albums for %s" % a["artistName"]); changed = True
+                    if not go_direct(w, "no such album" if albums else "no albums for the artist"):
+                        w.update(status="not_found", note="Lidarr doesn't list this album" if albums
+                                 else "Lidarr has no albums for %s" % a["artistName"])
+                    changed = True
                     continue
             if w.get("ai_verify"):
                 dzt = dz_tracks(w)
@@ -832,7 +1091,8 @@ def process_wants():
                 if ov is not None and ov < 0.5:
                     log("want %s - %s: AI pick %s rejected, track lists %d%% alike" % (w["artist"], w["album"], match["title"], ov * 100))
                     w.pop("mb_album", None)
-                    w.update(status="not_found", note="AI suggested %s, but its songs don't match (%d%%)" % (match["title"], ov * 100))
+                    if not go_direct(w, "closest was %s, %d%% same songs" % (match["title"], ov * 100)):
+                        w.update(status="not_found", note="AI suggested %s, but its songs don't match (%d%%)" % (match["title"], ov * 100))
                     continue
                 log("want %s - %s: AI pick %s confirmed (track lists %s alike)" % (
                     w["artist"], w["album"], match["title"], "%d%%" % (ov * 100) if ov is not None else "n/a"))
@@ -918,6 +1178,11 @@ def cast_items(ids):
     _, by_id, _ = lib_index()
     out = []
     for i in ids:
+        if str(i).startswith("pc:"):
+            it = podcasts.cast_item(i)
+            if it:
+                out.append(it)
+            continue
         s = by_id.get(i)
         if not s:
             continue
@@ -1132,6 +1397,54 @@ def is_live_folder(d, files, w):
     return bool(names) and sum(1 for n in names if LIVE_RX.search(n.replace("_", " "))) > len(names) / 2
 
 
+_FOLDER_NOISE = re.compile(r"\d+|flac|mp3|m4a|kbps|v0|cd|remaster(ed)?|reissue|khz|bit|web|lp|album|deluxe|edition|disco")
+
+
+def _self_titled_leaf(leaf, want_artist):
+    """'[1972] Lô Borges', 'Lô Borges - Lô Borges (1972) [FLAC]' yes; 'Lô Borges - O Trem Azul' no (leaf is normed)."""
+    if want_artist not in leaf:
+        return False
+    rest = _FOLDER_NOISE.sub("", leaf.replace(want_artist, "", 1))
+    return rest == "" or want_artist in rest
+
+
+def _slsk_browse_full(res, w, want_album, want_artist, n=6):
+    """Results of a song-title search list one file per folder: open the best-looking album folders to see them whole."""
+    cands, seen = [], set()
+    for r in res:
+        for f in r.get("files", []):
+            if not f["filename"].lower().endswith(AUDIO):
+                continue
+            d = _dirname(f["filename"])
+            leaf = norm(d.replace("\\", "/").rsplit("/", 1)[-1])
+            if (r["username"], d) in seen or not want_album or want_album not in norm(d) or is_live_folder(d, [], w):
+                continue
+            if want_album == want_artist and not _self_titled_leaf(leaf, want_artist):
+                continue
+            seen.add((r["username"], d))
+            cands.append(((1 if r.get("hasFreeUploadSlot") else 0), r.get("uploadSpeed") or 0, r, d))
+    out = []
+    for _, _, r, d in sorted(cands, key=lambda c: (-c[0], -c[1]))[:n]:
+        try:
+            dirs = slskd("/users/%s/directory" % up.quote(r["username"]), "POST", {"directory": d}, timeout=45) or []
+        except Exception as e:
+            log("slsk browse %s %s: %s" % (r["username"], d[-40:], e))
+            continue
+        sep = "\\" if "\\" in d else "/"
+        files = []
+        for dd in dirs if isinstance(dirs, list) else [dirs]:
+            if dd.get("name") != d:
+                continue
+            for f in dd.get("files", []):
+                br = next((a.get("value") for a in f.get("attributes") or [] if a.get("type") in (0, "BitRate")), None)
+                files.append({"filename": d + sep + f["filename"], "size": f.get("size", 0), "bitRate": br})
+        if files:
+            out.append({"username": r["username"], "files": files, "hasFreeUploadSlot": r.get("hasFreeUploadSlot"),
+                        "queueLength": r.get("queueLength", 0), "uploadSpeed": r.get("uploadSpeed", 0)})
+    log("slsk %s - %s: opened %d folders found by song title" % (w["artist"], w["album"], len(out)))
+    return out
+
+
 def slsk_find(w, expected, match=None):
     """Search Soulseek; return the best (user, directory, [files]) that is clearly this album.
     If the rules accept no folder, DeepSeek may pick one (see ai_slsk_pick)."""
@@ -1142,7 +1455,30 @@ def slsk_find(w, expected, match=None):
     plain = unicodedata.normalize("NFKD", q).encode("ascii", "ignore").decode()
     if not res and plain != q:
         res = _slsk_search(plain)            # peers' folders are often unaccented ("Lo Borges")
+    fallback = False
+    if not res:
+        fallback = True
+        # Soulseek answers nothing at all to some words (any search with "Borges", the phrase "Milton Nascimento"),
+        # though folders with those names are shared. Search without the artist: the album title, then two of its
+        # song titles; the folder rules below still require the artist/album in the folder name.
+        alts = []
+        if norm_album(w["album"]) != norm(w["artist"]) and len(album_q.split()) >= 2:
+            alts.append(re.sub(r"[^\w\s]", " ", album_q))
+        titles = [t for t in (dz_tracks(w) or (lidarr_tracks(match["id"]) if match else [])) if t]
+        titles = sorted({re.sub(r"[\(\[].*?[\)\]]", " ", t).strip() for t in titles}, key=lambda t: -len(t.split()))
+        alts += [re.sub(r"[^\w\s]", " ", t) for t in titles if len(t.split()) >= 2][:2]
+        for alt in alts:
+            alt = " ".join(alt.split())
+            r2 = _slsk_search(alt)
+            if not r2:
+                r2 = _slsk_search(unicodedata.normalize("NFKD", alt).encode("ascii", "ignore").decode())
+            log("slsk %s - %s: no answer for %r, tried %r: %d responses" % (w["artist"], w["album"], q, alt, len(r2)))
+            res += r2
+            if len(res) >= 20:
+                break
     want_album, want_artist = norm_album(w["album"]), norm(w["artist"])
+    if fallback and res:
+        res = res + _slsk_browse_full(res, w, want_album, want_artist)
     tried = {(t["user"], t["dir"]) for t in w.get("slsk_tried", [])}
     best = None
     pool = []       # every untried folder with 3+ audio files, for the AI fallback
@@ -1162,7 +1498,7 @@ def slsk_find(w, expected, match=None):
             leaf = norm(d.replace("\\", "/").rsplit("/", 1)[-1])
             if want_album and want_album not in dn:
                 continue
-            if want_album == want_artist and want_album not in leaf.replace(want_artist, "", 1) and leaf != want_album:
+            if want_album == want_artist and not _self_titled_leaf(leaf, want_artist):
                 continue    # self-titled album: the folder itself must be named after it
             n = len(files)
             if expected and not (max(3, expected * 0.75) <= n <= expected * 1.5 + 2):
@@ -1193,9 +1529,12 @@ def lidarr_manual_import(path, album_id):
     Returns (imported, total)."""
     items = lidarr("/manualimport?folder=" + up.quote(path) + "&filterExistingFiles=true") or []
     def soft(rj):
-        # the only complaint is Lidarr's own 80 % album-match score: the files are already matched to exactly
-        # this album and its tracks, so take them (Lô Borges 1972 scored 78 %: composer names in the titles)
-        return all("not close enough" in (x.get("reason") or "") for x in rj)
+        # the only complaints are Lidarr's own 80 % album-match score and/or "Has missing tracks" (its release of the
+        # album lists a bonus track the folder lacks): the files are already matched to exactly this album and its
+        # tracks, so take them. Lô Borges 1972 scored 78 % (composer names in the titles); Cordel's Palhaço (17 of
+        # 18) and Banda Eddie's Carnaval no Inferno (10 of 11, 74.6 %) were rejected only for these until 2026-12-28.
+        return all(("not close enough" in (x.get("reason") or "")) or ("missing tracks" in (x.get("reason") or "").lower())
+                   for x in rj)
     good = [x for x in items if (x.get("album") or {}).get("id") == album_id and x.get("tracks")
             and (not x.get("rejections") or soft(x["rejections"]))]
     if not items or len(good) < max(1, int(len(items) * 0.75)):
@@ -1284,10 +1623,237 @@ def slsk_step(w, match):
     return False
 
 
+# ---------------------------------------------------------------- albums Lidarr doesn't list (direct)
+# Compilations, reissues and recent albums missing from MusicBrainz (Erasmo 80, CSNZ, The Moon 1111...): Lidarr can't
+# search or import them, so these come from Soulseek straight into the music folder, checked against the album's
+# Deezer track list, and Jellyfin picks them up. Needs the media disk mounted at /media (docker-compose).
+MEDIA = os.environ.get("MEDIA_DIR", "/media")
+SLSK_LOCAL = MEDIA + "/complete/slskd"
+MUSIC_LOCAL = MEDIA + "/music"
+DIRECT_MAX = 4
+_TRACKNO = re.compile(r"^\s*(cd\s*\d+\s*)?[\[(]?\d{1,3}[\])]?\s*([-._)]\s*)?", re.I)
+
+
+def _file_titles(names, artist, album=""):
+    """Song titles from file names: "01 - Song", "Artist - 01 - Song", "Artist - Album - 01 - Song"..."""
+    out = []
+    ka, kal = norm(artist), norm_album(album)
+    for n in names:
+        t = _TRACKNO.sub("", os.path.splitext(n)[0])
+        parts = [x for x in re.split(r"\s+[-–]\s+", t) if x.strip()]
+        keep = []
+        for i, x in enumerate(parts):
+            k = norm(x)
+            if i < len(parts) - 1 and (re.fullmatch(r"\s*\d{1,3}\s*", x) or k == ka or (kal and (k == kal or norm_album(x) == kal
+                                       or (len(kal) > 4 and kal in k and len(k) - len(kal) <= 3)))):
+                continue        # a leading artist, album or track-number segment
+            keep.append(x)
+        out.append(_TRACKNO.sub("", " - ".join(keep)).strip() if keep else t.strip())
+    return out
+
+
+def direct_verify(w, names):
+    """(ok, overlap): the files are this album when their titles cover most of its Deezer track list."""
+    dzt = dz_tracks(w)
+    if not dzt or not names:
+        return False, 0.0
+    ov = track_overlap(dzt, _file_titles(names, w["artist"], w["album"]))
+    return ov >= 0.6 and len(names) >= max(3, int(len(dzt) * 0.7)), ov
+
+
+def _safe(n):
+    return re.sub(r'[\\/:*?"<>|]+', " ", n).strip(" .") or "Unknown"
+
+
+def direct_place(w, src):
+    """Move a verified folder's audio (and cover) into Artist/Album (Year)/ in the music library."""
+    import shutil
+    year = ""
+    try:
+        year = ((dz("/album/%d" % int(w["dz"])) or {}).get("release_date") or "")[:4]
+    except Exception:
+        pass
+    dest = os.path.join(MUSIC_LOCAL, _safe(w["artist"]), _safe(w["album"]) + (" (%s)" % year if year else ""))
+    os.makedirs(dest, exist_ok=True)
+    st = os.stat(MUSIC_LOCAL)
+    for d in (os.path.dirname(dest), dest):
+        try:
+            os.chown(d, st.st_uid, st.st_gid)
+        except Exception:
+            pass
+    n = 0
+    for f in sorted(os.listdir(src)):
+        if f.lower().endswith(AUDIO + (".jpg", ".jpeg", ".png")) and not os.path.exists(os.path.join(dest, f)):
+            shutil.move(os.path.join(src, f), os.path.join(dest, f)); n += f.lower().endswith(AUDIO)
+    try:
+        os.rmdir(src)
+    except OSError:
+        pass
+    w.update(status="done", done_ts=time.time(), progress=None, note="Added to the music folder (Lidarr doesn't list it)",
+             direct_path=dest)
+    _rescan_pending[0] = True
+    log("direct: %s - %s: %d files -> %s" % (w["artist"], w["album"], n, dest))
+
+
+def _audio_in(path):
+    try:
+        return sorted(f for f in os.listdir(path) if f.lower().endswith(AUDIO))
+    except OSError:
+        return []
+
+
+def direct_step(w):
+    """Advance one request for an album Lidarr doesn't list. Returns True if the want changed."""
+    if not os.path.isdir(MUSIC_LOCAL) or not os.path.isdir(SLSK_LOCAL):
+        return False
+    now = time.time()
+    job = w.get("slsk")
+    if not job:
+        # already in the library (another request, or it came in some other way)?
+        _, _, by_artist = lib_index()
+        have = [s["t"] for s in by_artist.get(norm(w["artist"]), [])]
+        dzt = dz_tracks(w)
+        if dzt and have and track_overlap(dzt, have) * max(len(dzt), len(have)) >= 0.8 * len(dzt):
+            w.update(status="done", done_ts=now, note="Already in your library", progress=None)
+            return True
+        # a folder downloaded earlier (and rejected by Lidarr) that is this album
+        tried_local = set(w.get("direct_local_tried", []))
+        want_al = norm_album(w["album"])
+        for d in sorted(os.listdir(SLSK_LOCAL)):
+            p = os.path.join(SLSK_LOCAL, d)
+            if p in tried_local or not want_al or want_al not in norm(d) or not os.path.isdir(p):
+                continue
+            ok, ov = direct_verify(w, _audio_in(p))
+            if ok:
+                direct_place(w, p)
+                return True
+            w.setdefault("direct_local_tried", []).append(p)
+            log("direct: %s - %s: %s doesn't match (%d%%)" % (w["artist"], w["album"], d[-60:], ov * 100))
+        active = sum(1 for x in state["wants"] if x.get("slsk") and x["status"] == "downloading"
+                     and not x["slsk"].get("imported"))
+        if active >= SLSK_MAX_ACTIVE:
+            return False
+        if len(w.get("slsk_tried", [])) >= DIRECT_MAX:
+            w.update(status="not_found", note="Not in Lidarr's catalogue, and no right copy on Soulseek (%d tries)" % DIRECT_MAX)
+            return True
+        if w.get("slsk_searched") and now - w["slsk_searched"] < 6 * 3600:
+            return False
+        w["slsk_searched"] = now
+        best, nres = slsk_find(w, len(dzt), None)
+        if not best:
+            w["note"] = "Not in Lidarr's catalogue; not on Soulseek yet (%d people answered), retrying in 6 h" % nres
+            log("direct: nothing for %s - %s (%d responses)" % (w["artist"], w["album"], nres))
+            return True
+        _, user, d, files = best
+        slskd("/transfers/downloads/" + up.quote(user), "POST", [{"filename": f["filename"], "size": f["size"]} for f in files])
+        w.update(status="downloading", note="", slsk={"user": user, "dir": d, "n": len(files), "ts": now,
+                                                      "bytes": sum(f["size"] for f in files), "last": now, "done_b": 0})
+        log("direct: %s - %s <- %s (%d files) %s" % (w["artist"], w["album"], user, len(files), d[-60:]))
+        return True
+    try:
+        tr = slskd("/transfers/downloads/" + up.quote(job["user"]))
+    except urllib.error.HTTPError:
+        tr = {}
+    files = [f for dd in (tr or {}).get("directories", []) if dd["directory"] == job["dir"] for f in dd.get("files", [])]
+    done_b = sum(f.get("bytesTransferred", 0) for f in files)
+    ok = [f for f in files if f.get("state", "").startswith("Completed, Succeeded")]
+    bad = [f for f in files if f.get("state", "").startswith("Completed") and not f["state"].endswith("Succeeded")]
+    if done_b > job.get("done_b", 0):
+        job["done_b"], job["last"] = done_b, now
+    w["progress"] = int(100 * done_b / job["bytes"]) if job.get("bytes") else None
+    if files and len(ok) == len(files):
+        p = SLSK_LOCAL + "/" + job["dir"].replace("\\", "/").rsplit("/", 1)[-1]
+        good, ov = direct_verify(w, _audio_in(p))
+        if good:
+            w.pop("slsk", None)
+            direct_place(w, p)
+            return True
+        w.setdefault("slsk_tried", []).append({"user": job["user"], "dir": job["dir"], "why": "wrong files"})
+        w.setdefault("direct_local_tried", []).append(p)
+        w.pop("slsk", None); w.update(status="searching", slsk_searched=0, progress=None,
+                                      note="Last download wasn't the right album, trying another source")
+        log("direct: %s - %s: files don't match the track list (%d%%), trying another source" % (w["artist"], w["album"], ov * 100))
+        return True
+    if bad or now - job.get("last", job["ts"]) > 1800 or (not files and now - job["ts"] > 600):
+        for f in files:
+            try:
+                slskd("/transfers/downloads/%s/%s?remove=true" % (up.quote(job["user"]), f["id"]), "DELETE")
+            except Exception:
+                pass
+        w.setdefault("slsk_tried", []).append({"user": job["user"], "dir": job["dir"], "why": "failed" if bad else "stalled"})
+        w.pop("slsk", None); w.update(status="searching", slsk_searched=0, progress=None)
+        log("direct: %s - %s from %s %s, trying another source" % (w["artist"], w["album"], job["user"], "failed" if bad else "stalled"))
+        return True
+    return False
+
+
+def go_direct(w, why):
+    """Lidarr can't get this album: fetch it straight from Soulseek (needs the Deezer album to check against)."""
+    if not w.get("dz") or not os.path.isdir(MUSIC_LOCAL):
+        return False
+    w.update(direct=True, status="searching", slsk_searched=0, progress=None,
+             note="Not in Lidarr's catalogue (%s): looking on Soulseek" % why)
+    for k in ("slsk", "slsk_tried", "ai_slsk_n", "lidarr_album", "lidarr_title", "mb_album", "loose_ok"):
+        w.pop(k, None)
+    log("want %s - %s: going direct (%s)" % (w["artist"], w["album"], why))
+    return True
+
+
+def _lidarr_drop_queue(aid):
+    n = 0
+    for r in (lidarr("/queue?pageSize=200") or {}).get("records", []):
+        if r.get("albumId") == aid:
+            lidarr("/queue/%d?removeFromClient=true&blocklist=false" % r["id"], "DELETE"); n += 1
+    return n
+
+
+def want_cancel(w):
+    """Stop a request for good: its torrent leaves Lidarr's queue and qBittorrent, Lidarr stops
+    looking for the album, and its Soulseek transfers are cancelled. Files already in the
+    library are left alone."""
+    w["cancelled"] = True
+    out = []
+    aid = w.get("lidarr_album")
+    if aid:
+        try:
+            lidarr("/album/monitor", "PUT", {"albumIds": [aid], "monitored": False}); out.append("lidarr unmonitored")
+        except Exception as e:
+            log("cancel %s - %s: unmonitor: %s" % (w["artist"], w["album"], e))
+        try:
+            n = _lidarr_drop_queue(aid)
+            if n: out.append("%d torrent(s) removed" % n)
+        except Exception as e:
+            log("cancel %s - %s: queue: %s" % (w["artist"], w["album"], e))
+        def late():     # an AlbumSearch already running can still grab something after this
+            try:
+                n = _lidarr_drop_queue(aid)
+                if n: log("cancel %s - %s: removed %d late torrent(s)" % (w["artist"], w["album"], n))
+            except Exception as e:
+                log("cancel late sweep: %s" % e)
+        threading.Timer(120, late).start()
+    job = w.get("slsk")
+    if job and job.get("user"):
+        try:
+            tr = slskd("/transfers/downloads/" + up.quote(job["user"])) or {}
+            files = [f for dd in tr.get("directories", []) if dd["directory"] == job.get("dir") for f in dd.get("files", [])]
+            for f in files:
+                for q in ("", "?remove=true"):
+                    try:
+                        slskd("/transfers/downloads/%s/%s%s" % (up.quote(job["user"]), f["id"], q), "DELETE")
+                    except Exception:
+                        pass
+            if files: out.append("%d soulseek file(s) cancelled" % len(files))
+        except Exception as e:
+            log("cancel %s - %s: slskd: %s" % (w["artist"], w["album"], e))
+    log("cancelled request %s - %s (%s): %s" % (w["artist"], w["album"], w.get("status"), ", ".join(out) or "nothing running"))
+    return out
+
+
 def wants_loop():
     while True:
         try:
             process_wants()
+            trash_purge()
             if _rescan_pending[0] and not someone_watching():
                 music_rescan()
         except Exception:
@@ -1361,6 +1927,20 @@ class H(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def who(self, explicit=False):
+        """The profile of this request: ?u=, X-Music-User header or the "mu" cookie (set by the profile picker).
+        No (valid) profile -> the default user, so the Android app and the playlist sync keep working.
+        explicit=True: None when the request didn't name a valid profile."""
+        u = up.parse_qs(up.urlparse(self.path).query).get("u", [""])[0] or self.headers.get("X-Music-User") or ""
+        if not u:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == "mu":
+                    u = up.unquote(v)
+        if u in state["users"]:
+            return u
+        return None if explicit else DEFAULT_USER
+
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
@@ -1422,6 +2002,8 @@ class H(BaseHTTPRequestHandler):
             if q.get("mp3"):
                 return self.proxy("%s/Audio/%s/stream.mp3?audioCodec=mp3&audioBitRate=320000" % (JF, sid))
             return self.proxy("%s/Audio/%s/stream?static=true" % (JF, sid))
+        if p.startswith("/pc/") or p.startswith("/api/podcasts"):
+            return podcasts.get(self, p, q)
         if p in ("/api/cast/devices", "/api/cast/status"):
             try:
                 return self.send(200, cast_call(p[9:]))
@@ -1483,18 +2065,29 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, _lib["gz"], gz=True)
             return self.send(200, _lib["data"])
         if p == "/api/home":
-            return self.send(200, home())
+            return self.send(200, home(self.who()))
         if p == "/api/discover":
-            return self.send(200, discover(kick=q.get("refresh") == "1"))
+            return self.send(200, discover(self.who(), kick=q.get("refresh") == "1"))
         if p == "/api/artist":
-            return self.send(200, artist_info(q.get("name", ""), q.get("dz")))
+            return self.send(200, artist_info(q.get("name", ""), q.get("dz"), self.who()))
+        if p == "/api/users":
+            with lock:
+                return self.send(200, users_list())
+        if p == "/api/spotify":
+            return self.send(200, spotify_status(self.who()))
         if p == "/api/dzalbum":
             return self.send(200, dz_album(int(q.get("id", "0"))))
         if p == "/api/search":
             return self.send(200, online_search(q.get("q", "")))
         if p == "/api/state":
+            uid = self.who()
             with lock:
-                return self.send(200, {"ratings": state["ratings"], "playlists": state["playlists"],
+                me = user(uid)
+                return self.send(200, {"me": uid, "name": me["name"], "chosen": self.who(True) is not None,
+                                       "users": users_list(),
+                                       "ratings": me["ratings"], "playlists": me["playlists"],
+                                       "albumRatings": me["albums"], "songRatings": me["songs"],
+                                       "trash": trash_list(), "plRuns": smartmix.playlist_status(uid),
                                        "wants": sorted(state["wants"], key=lambda w: -w["ts"])})
         if p in ("/manifest.json", "/manifest.webmanifest"):
             return self.send(200, MANIFEST, "application/manifest+json")
@@ -1514,9 +2107,65 @@ class H(BaseHTTPRequestHandler):
     # ---------------- POST
     def route_post(self):
         p = up.urlparse(self.path).path
+        if p == "/api/spotify/import":       # raw file upload (.zip or .json), merged into what's there
+            n = int(self.headers.get("Content-Length") or 0)
+            if not n:
+                return self.send(400, {"error": "No file received"})
+            if n > SPOTIFY_MAX:
+                return self.send(413, {"error": "That file is too big (over 400 MB)"})
+            raw = self.rfile.read(n)
+            uid = self.who()
+            try:
+                with _sp_lock:
+                    summ, added = sp_import(uid, raw)
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            with lock:
+                user(uid).pop("spotify_req", None); save_state(state)
+            discover(uid, kick=True)
+            return self.send(200, {"ok": True, "added": added, "status": spotify_status(uid)})
         b = self.body()
+        if p.startswith("/api/podcasts"):
+            return podcasts.post(self, p, b)
+        if p == "/api/users":
+            # {op: "create", name} | {op: "rename", id, name}
+            name = re.sub(r"\s+", " ", b.get("name") or "").strip()[:30]
+            if not name:
+                return self.send(400, {"error": "A name, please"})
+            with lock:
+                dup = next((x["name"] for k, x in state["users"].items()
+                            if x["name"].lower() == name.lower() and k != b.get("id")), None)
+                if dup:
+                    return self.send(400, {"error": "There's already a profile called " + dup})
+                if b.get("op") == "create":
+                    uid = user_slug(name)
+                    state["users"][uid] = {"name": name, "ratings": {}, "playlists": {}, "created": time.time()}
+                elif b.get("op") == "rename" and b.get("id") in state["users"]:
+                    uid = b["id"]; state["users"][uid]["name"] = name
+                else:
+                    return self.send(400, {"error": "unknown op"})
+                save_state(state)
+                return self.send(200, {"ok": True, "id": uid, "users": users_list()})
+        if p == "/api/spotify/requested":
+            # {} = "I've asked Spotify" (remember when, to show the wait); {clear: true} = forget it
+            with lock:
+                u = user(self.who())
+                if b.get("clear"):
+                    u.pop("spotify_req", None)
+                else:
+                    u["spotify_req"] = {"ts": int(time.time()), "kind": b.get("kind") or ""}
+                save_state(state)
+            return self.send(200, spotify_status(self.who()))
+        if p == "/api/spotify/remove":
+            with _sp_lock:
+                sp_remove(self.who())
+            discover(self.who(), kick=True)
+            return self.send(200, spotify_status(self.who()))
         if p == "/api/cast/queue":
             # {device, ids (in play order), pos, t, force}
+            with lock:   # the speaker logs its plays without a profile: they are this one's
+                if state.get("cast_user") != self.who():
+                    state["cast_user"] = self.who(); save_state(state)
             items = cast_items(b.get("ids") or [])
             ids = [x["id"] for x in items]
             want = (b.get("ids") or [None])[int(b.get("pos") or 0)] if b.get("ids") else None
@@ -1535,8 +2184,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send(502, {"error": str(e)})
         if p == "/api/play":
             # {id, secs, dur, a}: logged when a song ends or is left
+            why = b.get("why", "")
+            if str(b.get("id") or "").startswith("pc:"):   # a podcast episode (the speaker reports it like a song)
+                podcasts.cast_played(b["id"], why)
+                return self.send(200, {"ok": True})
+            uid = self.who(True) or (state.get("cast_user") if why.startswith("cast-") else None) or DEFAULT_USER
             rec = {"ts": time.time(), "id": b.get("id"), "secs": round(float(b.get("secs", 0)), 1),
-                   "dur": int(b.get("dur") or 0), "a": b.get("a", ""), "why": b.get("why", "")}
+                   "dur": int(b.get("dur") or 0), "a": b.get("a", ""), "why": why,
+                   "u": uid if uid in state["users"] else DEFAULT_USER}
             with lock:
                 open(PLAYS, "a").write(json.dumps(rec) + "\n")
             if rec["secs"] >= 30 or (rec["dur"] and rec["secs"] >= rec["dur"] * 0.5):
@@ -1548,16 +2203,62 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/rate":
             name, v = b.get("name", ""), int(b.get("v", 0))
             with lock:
+                rs = ratings(self.who())
                 if v:
-                    state["ratings"][norm(name)] = {"name": name, "v": v}
+                    rs[norm(name)] = {"name": name, "v": v}
                 else:
-                    state["ratings"].pop(norm(name), None)
+                    rs.pop(norm(name), None)
                 save_state(state)
             return self.send(200, {"ok": True})
+        if p == "/api/rate/album":
+            # {k: album key, name, a: artist, v: 1|-1|0}
+            k, v = (b.get("k") or "")[:200], int(b.get("v", 0))
+            if not k and b.get("a") and b.get("name"):     # an album not in the library (Discover)
+                k = norm(b["a"]) + "|" + norm_album(b["name"])
+            if not k:
+                return self.send(400, {"error": "album key required"})
+            with lock:
+                al = user(self.who())["albums"]
+                if v:
+                    al[k] = {"name": b.get("name", ""), "a": b.get("a", ""), "v": 1 if v > 0 else -1}
+                else:
+                    al.pop(k, None)
+                save_state(state)
+            return self.send(200, {"ok": True})
+        if p == "/api/rate/song":
+            # {id, v: -1|0}: "not for me" (a like is the Liked songs playlist)
+            sid, v = re.sub(r"[^0-9a-f]", "", b.get("id") or ""), int(b.get("v", 0))
+            _, by_id, _ = lib_index()
+            sg = by_id.get(sid)
+            with lock:
+                u = user(self.who())
+                if v < 0:
+                    u["songs"][sid] = {"t": sg["t"] if sg else "", "a": sg["a"] if sg else "", "v": -1}
+                    if sid in u["playlists"].get("Liked songs", []):
+                        u["playlists"]["Liked songs"].remove(sid)
+                else:
+                    u["songs"].pop(sid, None)
+                save_state(state)
+                return self.send(200, {"ok": True, "playlists": u["playlists"]})
+        if p == "/api/delete":
+            # {kind: song|album|artist, id | k}: files go to the trash (30 days), for everyone
+            try:
+                with _trash_lock:
+                    ent = trash_delete(b.get("kind"), b.get("id") or b.get("k") or "", self.who())
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            return self.send(200, {"ok": True, "entry": trash_public(ent), "trash": trash_list()})
+        if p == "/api/restore":
+            try:
+                with _trash_lock:
+                    trash_restore(b.get("tid") or "")
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            return self.send(200, {"ok": True, "trash": trash_list()})
         if p == "/api/playlist":
             op, name = b.get("op"), (b.get("name") or "").strip()[:80]
             with lock:
-                pls = state["playlists"]
+                pls = user(self.who())["playlists"]
                 if op == "create" and name and name not in pls:
                     pls[name] = list(dict.fromkeys(b.get("ids") or []))
                 elif op == "add" and name in pls:
@@ -1570,8 +2271,23 @@ class H(BaseHTTPRequestHandler):
                     pls.pop(name, None)
                 elif op == "rename" and name in pls and b.get("to"):
                     pls[b["to"].strip()[:80]] = pls.pop(name)
+                    smartmix.playlist_renamed(self.who(), name, b["to"].strip()[:80])
                 save_state(state)
                 return self.send(200, {"ok": True, "playlists": pls})
+        if p in ("/api/playlist/refresh", "/api/playlist/undo", "/api/mixes/suggest", "/api/mixes/hide"):
+            uid = self.who()
+            try:
+                if p == "/api/playlist/refresh":
+                    r = smartmix.playlist_refresh(uid, (b.get("name") or "").strip())
+                elif p == "/api/playlist/undo":
+                    r = smartmix.playlist_undo(uid, int(b.get("run") or 0))
+                elif p == "/api/mixes/suggest":
+                    r = smartmix.mixes_suggest(uid)
+                else:
+                    smartmix.mix_hide(uid, int(b.get("id") or 0)); r = {}
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            return self.send(200, dict(r, ok=True))
         if p == "/api/want":
             artist, album = b.get("artist", "").strip(), b.get("album", "").strip()
             if not artist or not album:
@@ -1580,10 +2296,21 @@ class H(BaseHTTPRequestHandler):
                 key = norm(artist) + "|" + norm_album(album)
                 if not any(w["ak"] + "|" + norm_album(w["album"]) == key for w in state["wants"]):
                     state["wants"].append({"ts": time.time(), "artist": artist, "ak": norm(artist), "album": album,
-                                           "dz": b.get("dz"), "cover": b.get("cover", ""), "status": "new"})
+                                           "dz": b.get("dz"), "cover": b.get("cover", ""), "status": "new",
+                                           "by": self.who()})
                     save_state(state)
             _wake.set()
             return self.send(200, {"ok": True})
+        if p == "/api/want/cancel":
+            with lock:
+                hit = [w for w in state["wants"]
+                       if w["ak"] == norm(b.get("artist", "")) and w["album"] == b.get("album")]
+                state["wants"] = [w for w in state["wants"] if w not in hit]
+                save_state(state)
+            for w in hit:
+                if w.get("status") != "done":
+                    want_cancel(w)
+            return self.send(200, {"ok": True, "found": len(hit)})
         if p == "/api/want/remove":
             with lock:
                 state["wants"] = [w for w in state["wants"]
@@ -1594,6 +2321,250 @@ class H(BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------- views
+_sp_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------- delete: trash on the same disk, 30 days
+# The library is shared, so a delete is for everyone. Files are moved (same disk: instant) to
+# /media/.music-trash/<tid>/<path under /media>, Lidarr stops monitoring the album(s) so nothing comes back,
+# Jellyfin rescans. Restore moves them back and puts Lidarr's monitoring back as it was.
+MEDIA = "/media"                      # host /mnt/media (Jellyfin and Lidarr see it as /data)
+TRASH = os.path.join(MEDIA, ".music-trash")
+TRASH_DAYS = 30
+_trash_lock = threading.Lock()
+_path = {}                            # song id -> Jellyfin path (/data/music/...), filled by build_library
+
+
+def trashed_ids():
+    return {i for e in state.get("trash", []) for i in e.get("ids", [])}
+
+
+def _media_path(jf_path):
+    """Jellyfin's /data/music/... -> this container's /media/music/...; None if outside the music folder."""
+    if not jf_path or not jf_path.startswith("/data/music/"):
+        return None
+    p = os.path.normpath(MEDIA + jf_path[len("/data"):])
+    return p if p.startswith(MEDIA + "/music/") else None
+
+
+def _owner():
+    st = os.stat(os.path.join(MEDIA, "music"))
+    return st.st_uid, st.st_gid
+
+
+def _makedirs(d):
+    """mkdir -p, owned like the music folder (Lidarr must still be able to write there)."""
+    uid, gid = _owner()
+    todo = []
+    while d and not os.path.isdir(d):
+        todo.append(d); d = os.path.dirname(d)
+    for x in reversed(todo):
+        os.mkdir(x)
+        try:
+            os.chown(x, uid, gid)
+        except OSError:
+            pass
+
+
+def _has_audio(d):
+    for root, _, files in os.walk(d):
+        if any(f.lower().endswith(AUDIO + (".wav", ".aac", ".opus", ".alac", ".wma")) for f in files):
+            return True
+    return False
+
+
+def trash_delete(kind, key, uid):
+    d, by_id, by_artist = lib_index()
+    if kind == "song":
+        songs = [by_id[key]] if key in by_id else []
+        label, sub = (songs[0]["t"], songs[0]["a"] + " · " + songs[0]["al"]) if songs else ("", "")
+    elif kind == "album":
+        songs = [s for s in d["songs"] if s["alk"] == key]
+        label, sub = (songs[0]["al"], songs[0]["a"]) if songs else ("", "")
+    elif kind == "artist":
+        songs = list(by_artist.get(key, []))
+        label, sub = (songs[0]["a"], "%d songs" % len(songs)) if songs else ("", "")
+    else:
+        raise ValueError("unknown kind")
+    if not songs:
+        raise ValueError("Not found in the library (already deleted?)")
+    files = {}
+    for sg in songs:
+        mp = _media_path(_path.get(sg["id"]))
+        if mp and os.path.isfile(mp):
+            files[mp] = sg["id"]
+    if not files:
+        raise ValueError("Couldn't find the files for this on the disk")
+    # whole folders when every song in them goes; else single files. Then parents left with no music.
+    moves, by_dir = [], collections.defaultdict(list)
+    for f in files:
+        by_dir[os.path.dirname(f)].append(f)
+    for dr, fs in by_dir.items():
+        audio_here = [x for x in os.listdir(dr) if os.path.isfile(os.path.join(dr, x))
+                      and x.lower().endswith(AUDIO + (".wav", ".aac", ".opus", ".alac", ".wma"))]
+        sub_has = any(_has_audio(os.path.join(dr, x)) for x in os.listdir(dr) if os.path.isdir(os.path.join(dr, x)))
+        if len(fs) >= len(audio_here) and not sub_has and dr != os.path.join(MEDIA, "music"):
+            moves.append(dr)
+        else:
+            moves += fs
+    tid = "%d-%s" % (time.time() * 1000, kind)
+    base = os.path.join(TRASH, tid)
+    done = []
+    try:
+        for src in sorted(set(moves)):
+            dst = base + src[len(MEDIA):]
+            _makedirs(os.path.dirname(dst))
+            os.rename(src, dst); done.append([src, dst])
+        # artist (or album) folder that has no music left: move what's left there too (cover, nfo)
+        for par in sorted({os.path.dirname(s) for s, _ in done}, key=len, reverse=True):
+            if par.startswith(MEDIA + "/music/") and os.path.isdir(par) and not _has_audio(par) \
+                    and os.path.dirname(par) == os.path.join(MEDIA, "music"):
+                dst = base + par[len(MEDIA):]
+                if os.path.exists(dst):            # pieces already moved in: move the rest next to them
+                    for x in os.listdir(par):
+                        os.rename(os.path.join(par, x), os.path.join(dst, x)); done.append([os.path.join(par, x), os.path.join(dst, x)])
+                    os.rmdir(par); done.append([par, None])
+                else:
+                    _makedirs(os.path.dirname(dst)); os.rename(par, dst); done.append([par, dst])
+    except Exception:
+        log("delete failed, putting back:", traceback.format_exc())
+        _move_back(done)
+        raise ValueError("Couldn't move the files (nothing was deleted)")
+    lid = lidarr_stop(kind, songs)
+    ent = {"tid": tid, "ts": int(time.time()), "by": uid, "kind": kind, "label": label, "sub": sub,
+           "img": songs[0].get("img") or "", "ids": [s["id"] for s in songs], "moves": done, "lidarr": lid,
+           "n": len(files)}
+    with lock:
+        state.setdefault("trash", []).append(ent)
+        if kind != "song":      # an album request that is gone is no longer "in your library"
+            keys = {s["alk"] for s in songs}
+            state["wants"] = [w for w in state["wants"]
+                              if not (w.get("status") == "done" and w["ak"] + "|" + norm_album(w["album"]) in keys)]
+        save_state(state)
+    _lib["ts"] = 0          # rebuild without them on the next request
+    _rescan_pending[0] = True; _wake.set()
+    log("deleted %s %r (%d files) by %s -> %s" % (kind, label, len(files), uid, base))
+    return ent
+
+
+def _move_back(moves):
+    for src, dst in reversed(moves):
+        try:
+            if dst is None:
+                _makedirs(src)
+            elif os.path.exists(src) and os.path.isdir(src) and os.path.isdir(dst):
+                for x in os.listdir(dst):                     # folder came back meanwhile: merge
+                    _move_back([[os.path.join(src, x), os.path.join(dst, x)]])
+                os.rmdir(dst)
+            elif os.path.exists(dst):
+                _makedirs(os.path.dirname(src)); os.rename(dst, src)
+        except Exception:
+            log("move back failed for", src, traceback.format_exc())
+
+
+def lidarr_stop(kind, songs):
+    """Unmonitor the album(s) these files belong to in Lidarr (artist: the artist and all its albums),
+    so it doesn't download them again. Matched by file path (Lidarr and Jellyfin both see /data/music/...),
+    not by title: the two often name albums differently. Returns what was changed, to undo on restore."""
+    out = {"albums": [], "artist": None, "artists": []}
+    try:
+        paths = {_path.get(s["id"]) for s in songs} - {None}
+        for la in lidarr("/artist"):
+            ap = (la.get("path") or "").rstrip("/") + "/"
+            mine = {p for p in paths if p.startswith(ap)}
+            if not mine:
+                continue
+            if kind == "artist":
+                ids = [al["id"] for al in lidarr("/album?artistId=%d" % la["id"]) if al.get("monitored")]
+                if la.get("monitored"):
+                    lidarr("/artist/%d" % la["id"], "PUT", dict(la, monitored=False, monitorNewItems="none"))
+                    out["artist"] = {"id": la["id"], "monitorNewItems": la.get("monitorNewItems") or "all"}
+            else:
+                alb = {tf["albumId"] for tf in lidarr("/trackfile?artistId=%d" % la["id"]) if tf.get("path") in mine}
+                ids = [al["id"] for al in lidarr("/album?artistId=%d" % la["id"]) if al["id"] in alb and al.get("monitored")]
+            out["albums"] += ids
+            out["artists"].append(la["id"])
+        if out["albums"]:
+            lidarr("/album/monitor", "PUT", {"albumIds": out["albums"], "monitored": False})
+        for aid in out["artists"]:
+            lidarr("/command", "POST", {"name": "RescanArtist", "artistId": aid})
+    except Exception:
+        log("lidarr unmonitor:", traceback.format_exc())
+    log("lidarr: unmonitored albums %s%s" % (out["albums"], " and artist %s" % out["artist"]["id"] if out["artist"] else ""))
+    return out
+
+
+def trash_restore(tid):
+    ent = next((e for e in state.get("trash", []) if e["tid"] == tid), None)
+    if not ent:
+        raise ValueError("Not in the trash anymore")
+    _move_back(ent["moves"])
+    lid = ent.get("lidarr") or {}
+    try:
+        if lid.get("artist"):
+            la = lidarr("/artist/%d" % lid["artist"]["id"])
+            lidarr("/artist/%d" % la["id"], "PUT", dict(la, monitored=True, monitorNewItems=lid["artist"]["monitorNewItems"]))
+        if lid.get("albums"):
+            lidarr("/album/monitor", "PUT", {"albumIds": lid["albums"], "monitored": True})
+        for aid in lid.get("artists", []):
+            lidarr("/command", "POST", {"name": "RescanArtist", "artistId": aid})
+    except Exception:
+        log("lidarr re-monitor:", traceback.format_exc())
+    try:
+        import shutil
+        shutil.rmtree(os.path.join(TRASH, tid), ignore_errors=True)   # only empty leftovers by now
+    except Exception:
+        pass
+    with lock:
+        state["trash"] = [e for e in state["trash"] if e["tid"] != tid]
+        save_state(state)
+    _lib["ts"] = 0
+    _rescan_pending[0] = True; _wake.set()
+    log("restored %s %r" % (ent["kind"], ent["label"]))
+
+
+def trash_purge():
+    """Delete for good what has been in the trash for more than TRASH_DAYS."""
+    import shutil
+    old = [e for e in state.get("trash", []) if time.time() - e["ts"] > TRASH_DAYS * 86400]
+    for e in old:
+        shutil.rmtree(os.path.join(TRASH, e["tid"]), ignore_errors=True)
+        log("trash: removed for good %s %r" % (e["kind"], e["label"]))
+    if old:
+        with lock:
+            state["trash"] = [e for e in state["trash"] if e not in old]
+            save_state(state)
+
+
+def trash_public(e):
+    return {k: e[k] for k in ("tid", "ts", "by", "kind", "label", "sub", "img", "n")} | {
+        "until": e["ts"] + TRASH_DAYS * 86400}
+
+
+def trash_list():
+    return [trash_public(e) for e in sorted(state.get("trash", []), key=lambda e: -e["ts"])]
+
+
+def spotify_status(uid):
+    """For the import page: the request date, and a summary of what was imported."""
+    d, by_id, by_artist = lib_index()
+    u = user(uid)
+    out = {"name": u["name"], "req": u.get("spotify_req"), "snapshot": bool(u.get("spotify")), "imported": None}
+    summ = sp_summary(uid)
+    if summ:
+        top = summ["artists"][:50]
+        out["imported"] = {k: summ[k] for k in ("at", "streams", "plays", "first", "last", "hours", "extended")}
+        out["imported"]["top"] = [{"name": x["name"], "plays": x["plays"], "owned": x["k"] in by_artist}
+                                  for x in top[:12]]
+        out["imported"]["owned50"] = sum(1 for x in top if x["k"] in by_artist)
+        out["imported"]["n50"] = len(top)
+    return out
+
+
+def users_list():
+    return [{"id": k, "name": u["name"]} for k, u in sorted(state["users"].items(), key=lambda kv: kv[1].get("created", 0))]
+
+
 def _title_key(t):
     """'Mahal - Edit', 'Sugar Man (Remastered 2008)' -> 'mahal', 'sugar man'"""
     t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", t or "")
@@ -1601,22 +2572,31 @@ def _title_key(t):
     return norm(t)
 
 
-def top_played(d, by_artist, plays, n=40):
+def top_played(d, by_artist, plays, n=40, uid=DEFAULT_USER):
     """Songs you play most. Starts from the Spotify top 50 (fading out over ~3 months, like taste()),
     then plays here (30 s or more) and plays from other Jellyfin apps take over."""
     score = collections.Counter()
     now = time.time()
     try:
-        sp = json.load(open(SPOTIFY_FILE))
-        fade = 0.5 ** ((now - os.path.getmtime(SPOTIFY_FILE)) / 86400 / 90)
-        items = (sp.get("tracks_long") or sp.get("tracks_long_term") or {}).get("items", [])
-        for i, tr in enumerate(items):
-            a = (tr.get("artists") or [{}])[0].get("name", "")
+        imp = sp_summary(uid)
+        if imp:
+            fade = sp_fade(imp, now)
+            items = [(x["a"], x["t"]) for x in imp["tracks"][:100]]
+        elif user(uid).get("spotify"):
+            sp = json.load(open(SPOTIFY_FILE))
+            fade = 0.5 ** ((now - os.path.getmtime(SPOTIFY_FILE)) / 86400 / 90)
+            items = [((tr.get("artists") or [{}])[0].get("name", ""), tr.get("name"))
+                     for tr in (sp.get("tracks_long") or sp.get("tracks_long_term") or {}).get("items", [])]
+        else:
+            raise LookupError
+        for i, (a, title) in enumerate(items):
             cands = [s for k, songs in by_artist.items() if names_match(a, songs[0]["a"]) for s in songs
-                     if _title_key(s["t"]) == _title_key(tr.get("name"))]
+                     if _title_key(s["t"]) == _title_key(title)]
             if cands:   # prefer the studio album: oldest year, then the album with most songs
                 best = min(cands, key=lambda s: (s["y"] or 9999, -sum(1 for x in by_artist[s["ak"]] if x["alk"] == s["alk"])))
                 score[best["id"]] += 6 * (1 - i / max(len(items), 1)) * fade + 1
+    except LookupError:
+        pass
     except Exception:
         log("top_played spotify", traceback.format_exc())
     mine = collections.Counter()
@@ -1624,17 +2604,22 @@ def top_played(d, by_artist, plays, n=40):
         if pl.get("secs", 0) >= 30:
             w = 0.5 ** ((now - pl.get("ts", now)) / 86400 / HALF_LIFE_DAYS)
             score[pl.get("id")] += 1.5 * w; mine[pl.get("id")] += 1
-    for s in d["songs"]:          # plays from Finamp etc. that this app didn't log
-        extra = s["jfp"] - mine.get(s["id"], 0)
+    everyone = collections.Counter(p.get("id") for p in read_plays() if p.get("secs", 0) >= 30)
+    for s in d["songs"] if uid == DEFAULT_USER else []:   # plays from Finamp etc. that this app didn't log
+        extra = s["jfp"] - everyone.get(s["id"], 0)
         if extra > 0:
             score[s["id"]] += 1.0 * extra
     ids = {s["id"] for s in d["songs"]}
-    return [i for i, v in score.most_common() if i in ids and v > 0][:n]
+    u = user(uid)
+    nope = set(u["songs"]) | {s["id"] for s in d["songs"]
+                             if (u["albums"].get(s["alk"]) or {}).get("v", 0) < 0
+                             or (u["ratings"].get(s["ak"]) or {}).get("v", 0) < 0}
+    return [i for i, v in score.most_common() if i in ids and v > 0 and i not in nope][:n]
 
 
-def home():
+def home(uid=DEFAULT_USER):
     d, by_id, by_artist = lib_index()
-    plays = read_plays()
+    plays = read_plays(uid)
     recent, seen = [], set()
     for pl in reversed(plays):
         s = by_id.get(pl.get("id"))
@@ -1643,11 +2628,11 @@ def home():
         seen.add(s["alk"]); recent.append(s["alk"])
         if len(recent) >= 12:
             break
-    score, names = taste()
+    score, names = taste(uid)
     top_artists = [{"k": k, "name": by_artist[k][0]["a"]} for k, v in score.most_common() if k in by_artist and v > 0][:12]
     if len(top_artists) < 8:
         for k, v in sorted(by_artist.items(), key=lambda kv: -len(kv[1])):
-            if all(t["k"] != k for t in top_artists):
+            if all(t["k"] != k for t in top_artists) and (ratings(uid).get(k) or {}).get("v", 0) >= 0:
                 top_artists.append({"k": k, "name": v[0]["a"]})
             if len(top_artists) >= 12:
                 break
@@ -1660,15 +2645,17 @@ def home():
             gw[s["g"]] += 0.05 + max(score.get(s["ak"], 0), 0) * 0.1
     mixes = [g for g, _ in gw.most_common(8)]
     counts = collections.Counter(pl.get("id") for pl in plays if pl.get("secs", 0) >= 30)
-    for s in d["songs"]:          # Jellyfin counts include plays from this app: take the larger
+    for s in d["songs"] if uid == DEFAULT_USER else []:   # Jellyfin counts include plays from this app: take the larger
         if s["jfp"] > counts.get(s["id"], 0):
             counts[s["id"]] = s["jfp"]
     return {"recentAlbums": recent, "topArtists": top_artists, "onRepeat": on_repeat, "mixes": mixes,
-            "topPlayed": top_played(d, by_artist, plays),
+            "genMixes": smartmix.mixes_list(uid), "mixRun": smartmix.mixes_status(uid),
+            "topPlayed": top_played(d, by_artist, plays, uid=uid), "spotify": bool(user(uid).get("spotify") or sp_summary(uid)),
+            "spImported": bool(sp_summary(uid)), "spReq": user(uid).get("spotify_req"),
             "plays": len(plays), "counts": dict(counts)}
 
 
-def artist_info(name, dzid=None):
+def artist_info(name, dzid=None, uid=DEFAULT_USER):
     d, by_id, by_artist = lib_index()
     k = norm(name)
     a = None
@@ -1679,7 +2666,7 @@ def artist_info(name, dzid=None):
             a = None
     a = a or dz_artist(name) or {}
     out = {"name": a.get("name") or name, "k": k, "dz": a.get("id"), "pic": a.get("picture_xl") or a.get("picture_big") or "",
-           "fans": a.get("nb_fan"), "owned": k in by_artist, "rating": (state["ratings"].get(k) or {}).get("v", 0),
+           "fans": a.get("nb_fan"), "owned": k in by_artist, "rating": (ratings(uid).get(k) or {}).get("v", 0),
            "top": [], "albums": [], "related": []}
     if not a.get("id"):
         return out
@@ -1753,8 +2740,16 @@ def online_search(q):
 if __name__ == "__main__":
     log("starting on :%d" % PORT)
     threading.Thread(target=wants_loop, daemon=True).start()
+    smartmix.init(sys.modules[__name__])
+    podcasts.init(log, someone_watching, lambda: state.get("cast_user", DEFAULT_USER))
     try:
-        library(); discover()
+        library(); discover(DEFAULT_USER)
     except Exception:
         log("warmup:", traceback.format_exc())
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            # a phone closing its connection (locked, app switched) is normal, not a problem to log
+            if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, TimeoutError)):
+                return
+            super().handle_error(request, client_address)
+    Server(("0.0.0.0", PORT), H).serve_forever()

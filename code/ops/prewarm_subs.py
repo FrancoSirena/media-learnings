@@ -4,10 +4,10 @@
 Jellyfin extracts ALL embedded text subtitle tracks of a file (one full read of the file)
 the first time a client asks for any of them. On the USB drive that took 1-9 minutes and
 competed with the stream being watched. Running this nightly makes every play a cache hit.
-Skips files already cached; pauses whenever someone is watching.
+Skips tracks already cached under their current number; pauses whenever someone is watching.
 """
 import json, os, sys, time, urllib.request
-TOKEN = "<REDACTED_JELLYFIN_KEY>"
+TOKEN = "<REDACTED_JELLYFIN_TOKEN>"
 BASE = "http://127.0.0.1:8096"
 CACHE = "/home/franco_sirena/streamnico/jellyfin/data/data/subtitles"
 TEXT = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
@@ -21,6 +21,15 @@ def someone_watching():
         return any(s.get("NowPlayingItem") for s in json.load(get("/Sessions")))
     except Exception:
         return False
+
+def cached_idx(cdir):
+    """Track numbers with a finished extraction (Jellyfin writes <idx>.<fmt>.meta when done).
+    Numbers shift when external subtitle files are added next to a video (e.g. by Bazarr),
+    so a cache folder can exist but hold the old numbers."""
+    try:
+        return {f.split(".")[0] for f in os.listdir(cdir) if f.endswith(".meta")}
+    except FileNotFoundError:
+        return set()
 
 IMAGE = {"pgssub", "dvdsub", "dvbsub", "hdmv_pgs_subtitle"}
 
@@ -39,7 +48,8 @@ for it in items:
         # 1) text tracks: one request extracts all embedded text tracks of the file
         subs = [s for s in ms.get("MediaStreams", []) if s["Type"] == "Subtitle" and not s.get("IsExternal")
                 and (s.get("Codec") or "").lower() in TEXT]
-        if subs and not os.path.isdir(cdir):
+        have = cached_idx(cdir)
+        if subs and any(str(x["Index"]) not in have for x in subs):
             todo.append((*label, it["Id"], gid, subs[0]["Index"], "srt"))
         # 2) image track (PGS/DVD) that Jellyfin would switch on by itself at play time
         #    (forced/default flags). Each image track is a separate full-file read, so only that one.
@@ -52,7 +62,7 @@ for it in items:
             st = [s for s in src["MediaStreams"] if s["Index"] == d and not s.get("IsExternal")]
             if st and (st[0].get("Codec") or "").lower() in IMAGE:
                 codec = st[0]["Codec"].lower()
-                cached = os.path.isdir(cdir) and any(f.split(".")[0] == str(d) for f in os.listdir(cdir))
+                cached = str(d) in have
                 if not cached:
                     todo.append((*label, it["Id"], gid, d, codec))
 print(time.strftime("%F %T"), f"{len(todo)} files need subtitle extraction", flush=True)

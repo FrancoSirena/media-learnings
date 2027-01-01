@@ -58,7 +58,7 @@ services:
       PGID: 1000
       TZ: Europe/Amsterdam
       WEBUI_PORT: 8080
-      WEBUI_PASSWORD: <redacted>
+      WEBUI_PASSWORD: <REDACTED_WEBUI_PASSWORD>
     volumes:
       - ./qbittorrent:/config
       - /mnt/media:/data
@@ -187,6 +187,17 @@ services:
       - /mnt/media:/data
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    user: "1000:1000"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction", "--save", "300 1"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ./redis-data:/data
+    restart: unless-stopped
+
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
     container_name: homepage
@@ -251,10 +262,11 @@ services:
       - "8091:8091"
     environment:
       TZ: Europe/Amsterdam
-      JELLYFIN_TOKEN: <redacted>
+      JELLYFIN_TOKEN: <REDACTED_JELLYFIN_TOKEN>
     volumes:
       - ./music-app:/app:ro
       - ./music-app-data:/data
+      - /mnt/media:/media                          # albums Lidarr does not list: Soulseek folder -> music folder (2026-12-28)
       - ./.slskd_secret.json:/secrets/slskd.json:ro
       - ./recs:/recs:ro
       - ./lidarr:/lidarr:ro
@@ -277,7 +289,7 @@ services:
       - "8092:8092"
     environment:
       TZ: Europe/Amsterdam
-      JELLYFIN_TOKEN: <redacted>
+      JELLYFIN_TOKEN: <REDACTED_JELLYFIN_TOKEN>
     volumes:
       - ./watch-app:/app:ro
       - ./watch-app-data:/data
@@ -295,7 +307,7 @@ services:
     ports:
       - "8090:8090"
     environment:
-      DEEPSEEK_API_KEY: <redacted>
+      DEEPSEEK_API_KEY: <REDACTED_DEEPSEEK_API_KEY>
     volumes:
       - ./recs:/recs
       - ./radarr:/radarr:ro

@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_UUID}=="7f96c004-96dd-47f9-ac73-ebb23629fb3c", ENV{SYSTEMD_WANTS}="mnt-media.mount"
